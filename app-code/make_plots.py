@@ -6,7 +6,7 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 from mpl_toolkits.mplot3d import Axes3D  # noqa
-from pittch_line import run_all
+from pittch_line import run_all, FLIGHT_DISTANCE
 
 res = run_all()
 
@@ -54,7 +54,7 @@ ax3.legend(fontsize=7)
 plt.tight_layout()
 OUTPUT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "app-output")
 os.makedirs(OUTPUT_DIR, exist_ok=True)
-_html_path = os.path.join(OUTPUT_DIR, "pittch-line-v003-catcher-view-presets.html")
+_html_path = os.path.join(OUTPUT_DIR, "pittch-line-v004-ballpark-elements.html")
 _png_path = os.path.join(OUTPUT_DIR, "pittch-line.png")
 plt.savefig(_png_path, dpi=130, facecolor="white")
 print(f"saved {_png_path}")
@@ -83,7 +83,90 @@ CAMERAS = {
     "위에서":      dict(eye=dict(x=0.0, y=0.0, z=2.6), up=dict(x=0, y=1, z=0), center=_CENTER),
 }
 
+# ---------------------------------------------------------------------------
+# 야구장 지오메트리 (단위 m, 지면 z=0)
+#   홈플레이트 앞변(투수 대면, 폭 0.43m)을 y=HP_FRONT 에 둔다.
+#   뒤 꼭지점(90도)은 포수 쪽(+y). 규정 깊이 0.43m.
+# ---------------------------------------------------------------------------
+HP_FRONT = FLIGHT_DISTANCE          # 홈플레이트 앞변 = 궤적 도달 지점(16.7m)
+HP_CENTER_Y = HP_FRONT + 0.215      # 홈플레이트 중심 y (배터박스 기준점)
+
+
+def _mesh_polygon(xs, ys, zs, color, opacity):
+    """평면/단순 다각형을 fan triangulation 으로 채운 Mesh3d."""
+    n = len(xs)
+    return go.Mesh3d(
+        x=xs, y=ys, z=zs,
+        i=[0] * (n - 2), j=list(range(1, n - 1)), k=list(range(2, n)),
+        color=color, opacity=opacity, flatshading=True,
+        showlegend=False, hoverinfo="skip")
+
+
+def _lines(xs, ys, zs, color, width=4):
+    return go.Scatter3d(x=xs, y=ys, z=zs, mode="lines",
+                        line=dict(color=color, width=width),
+                        showlegend=False, hoverinfo="skip")
+
+
+def field_traces():
+    t = []
+    # --- 지면 (옅은 녹색, 맥락용) ---
+    t.append(_mesh_polygon([-2.2, 2.2, 2.2, -2.2],
+                           [-4.5, -4.5, 20.0, 20.0],
+                           [0, 0, 0, 0], "#cfe8cf", 0.30))
+
+    # --- 홈플레이트 (오각형, 폭 0.43m, 뒤 꼭지점 +y) ---
+    hx = [-0.216, 0.216, 0.216, 0.0, -0.216]
+    hy = [HP_FRONT, HP_FRONT, HP_FRONT + 0.216, HP_FRONT + 0.43, HP_FRONT + 0.216]
+    hz = [0.01] * 5
+    t.append(_mesh_polygon(hx, hy, hz, "#ffffff", 1.0))
+    t.append(_lines(hx + [hx[0]], hy + [hy[0]], hz + [hz[0]], "#777", 3))
+
+    # --- 배터박스 2개 (1.22 x 1.83m, 중심선에서 0.15m, 흰 라인) ---
+    for sgn in (+1, -1):                       # +x=한쪽 타석, -x=반대쪽
+        x0, x1 = sgn * 0.15, sgn * (0.15 + 1.22)
+        ya, yb = HP_CENTER_Y - 0.915, HP_CENTER_Y + 0.915   # 앞뒤 0.915m씩(총 1.83)
+        t.append(_lines([x0, x1, x1, x0, x0],
+                        [ya, ya, yb, yb, ya], [0.005] * 5, "#ffffff", 4))
+
+    # --- 캐처박스 (1.09 x 2.44m, 홈플레이트 뒤) ---
+    cy0 = HP_FRONT + 0.43
+    t.append(_lines([-0.545, 0.545, 0.545, -0.545, -0.545],
+                    [cy0, cy0, cy0 + 2.44, cy0 + 2.44, cy0], [0.005] * 5, "#ffffff", 4))
+
+    # --- 스트라이크존 (수직면: 폭 0.43m, 높이 0.46~1.06m, 홈플레이트 앞변 평면) ---
+    sx = [-0.216, 0.216, 0.216, -0.216]
+    sz = [0.46, 0.46, 1.06, 1.06]
+    t.append(_mesh_polygon(sx, [HP_FRONT] * 4, sz, "#ffd23f", 0.28))
+    t.append(_lines(sx + [sx[0]], [HP_FRONT] * 5, sz + [sz[0]], "#e6a800", 4))
+
+    # --- 투구 마운드 (둔덕: 중심 정상 z=0.25, 반지름 2.74m; 규정 18.44m 거리) ---
+    rubber_y = HP_FRONT + 0.43 - 18.44         # 홈플레이트 뒤 꼭지점에서 60.5ft
+    cy_m = rubber_y + 0.3
+    th = np.linspace(0, 2 * np.pi, 48, endpoint=False)
+    R = 2.74
+    rim_x = R * np.cos(th)
+    rim_y = cy_m + R * np.sin(th)
+    nrim = len(th)
+    mx = np.concatenate([[0.0], rim_x])
+    my = np.concatenate([[cy_m], rim_y])
+    mz = np.concatenate([[0.25], np.zeros(nrim)])
+    t.append(go.Mesh3d(
+        x=mx, y=my, z=mz,
+        i=[0] * nrim, j=[1 + m for m in range(nrim)],
+        k=[1 + (m + 1) % nrim for m in range(nrim)],
+        color="#c19a6b", opacity=0.85, flatshading=True,
+        showlegend=False, hoverinfo="skip"))
+    # 투수판 (rubber, 폭 0.61m, 흰색)
+    t.append(_mesh_polygon([-0.305, 0.305, 0.305, -0.305],
+                           [rubber_y, rubber_y, rubber_y + 0.15, rubber_y + 0.15],
+                           [0.255] * 4, "#ffffff", 1.0))
+    return t
+
+
 fig2 = go.Figure()
+for tr in field_traces():        # 야구장(배경) 먼저
+    fig2.add_trace(tr)
 for name, r in res.items():
     fig2.add_trace(go.Scatter3d(
         x=r["x"], y=r["y"], z=r["z"], mode="lines",
