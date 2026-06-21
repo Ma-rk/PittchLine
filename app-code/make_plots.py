@@ -8,10 +8,6 @@ import matplotlib.pyplot as plt
 from mpl_toolkits.mplot3d import Axes3D  # noqa
 from pittch_line import run_all
 
-# 모든 산출물은 repo 루트의 app-output 폴더로 출력 (실행 위치와 무관하게 동작)
-OUTPUT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "app-output")
-os.makedirs(OUTPUT_DIR, exist_ok=True)
-
 res = run_all()
 
 # ============================ matplotlib 3패널 ============================
@@ -56,6 +52,9 @@ ax3.grid(alpha=0.3)
 ax3.legend(fontsize=7)
 
 plt.tight_layout()
+OUTPUT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "app-output")
+os.makedirs(OUTPUT_DIR, exist_ok=True)
+_html_path = os.path.join(OUTPUT_DIR, "pittch-line-v002-fullscreen-responsive.html")
 _png_path = os.path.join(OUTPUT_DIR, "pittch-line.png")
 plt.savefig(_png_path, dpi=130, facecolor="white")
 print(f"saved {_png_path}")
@@ -76,12 +75,22 @@ fig2.update_layout(
     scene=dict(xaxis_title="x 좌우 [m]", yaxis_title="y 투수→포수 [m]",
                zaxis_title="z 상하 [m]", aspectmode="data",
                camera=dict(eye=dict(x=1.6, y=-1.6, z=0.7))),
-    legend=dict(x=0, y=1), width=950, height=700)
-_html_path = os.path.join(OUTPUT_DIR, "pittch-line-v1-simulation-initialized.html")
-fig2.write_html(_html_path, include_plotlyjs="cdn")
+    legend=dict(x=0, y=1), autosize=True, margin=dict(l=0, r=0, t=48, b=0))
+fig2.write_html(
+    _html_path,
+    include_plotlyjs="cdn",
+    full_html=True,
+    default_width="100%",
+    default_height="100vh",
+    config={"responsive": True},
+)
+# 브라우저 기본 여백 제거 → 상하좌우 빈 공간 없이 꽉 채움
+with open(_html_path, encoding="utf-8") as f:
+    _html = f.read()
+_html = _html.replace("<head>", "<head><style>html,body{margin:0;padding:0;height:100%;overflow:hidden;}</style>", 1)
+with open(_html_path, "w", encoding="utf-8") as f:
+    f.write(_html)
 print(f"saved {_html_path}")
-
-# 루트 index.html = 이 버전 HTML의 완전 복사본 (기본 주소로 최신본을 그대로 로드)
 _index_path = os.path.join(OUTPUT_DIR, "index.html")
 shutil.copyfile(_html_path, _index_path)
 print(f"saved {_index_path}")
