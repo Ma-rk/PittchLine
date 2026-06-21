@@ -64,10 +64,11 @@ def _accel(v, omega):
     return np.array([0.0, 0.0, -G]) + (f_drag + f_magnus) / M_BALL
 
 
-def simulate(speed_mph, spin_rpm, spin_axis, launch_deg=-1.0):
+def simulate(speed_mph, spin_rpm, spin_axis, launch_deg=-1.0, release_pos=None):
     """단일 구질 궤적을 적분한다.
     spin_axis: 회전축 방향 벡터(크기 무관, 내부에서 정규화). spin_rpm 이 실제 회전수.
     launch_deg: 릴리스 시 수평 대비 발사각(아래로 약간 던지면 음수).
+    release_pos: 릴리스 포인트(공을 놓는 손끝 좌표) [x, y, z]. None이면 기본 높이.
     반환: (T, X, Y, Z) 시계열
     """
     speed = speed_mph * MPH_TO_MS
@@ -77,7 +78,9 @@ def simulate(speed_mph, spin_rpm, spin_axis, launch_deg=-1.0):
 
     ang = np.radians(launch_deg)
     v0 = np.array([0.0, speed * np.cos(ang), speed * np.sin(ang)])
-    r0 = np.array([0.0, 0.0, RELEASE_HEIGHT])
+    if release_pos is None:
+        release_pos = (0.0, 0.0, RELEASE_HEIGHT)
+    r0 = np.array(release_pos, dtype=float)
     state0 = np.concatenate([r0, v0])
 
     def rhs(t, s):
@@ -120,10 +123,10 @@ PITCHES = {
 }
 
 
-def run_all():
+def run_all(release_pos=None):
     results = {}
     for name, p in PITCHES.items():
-        t, x, y, z = simulate(p["speed"], p["spin"], p["axis"])
+        t, x, y, z = simulate(p["speed"], p["spin"], p["axis"], release_pos=release_pos)
         results[name] = dict(t=t, x=x, y=y, z=z, **p)
     return results
 

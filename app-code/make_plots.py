@@ -54,7 +54,7 @@ ax3.legend(fontsize=7)
 plt.tight_layout()
 OUTPUT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "app-output")
 os.makedirs(OUTPUT_DIR, exist_ok=True)
-_html_path = os.path.join(OUTPUT_DIR, "pittch-line-v004-ballpark-elements.html")
+_html_path = os.path.join(OUTPUT_DIR, "pittch-line-v005-pitcher-3d-armslots.html")
 _png_path = os.path.join(OUTPUT_DIR, "pittch-line.png")
 plt.savefig(_png_path, dpi=130, facecolor="white")
 print(f"saved {_png_path}")
@@ -76,11 +76,21 @@ import plotly.graph_objects as go
 # ---------------------------------------------------------------------------
 _UP_Z = dict(x=0, y=0, z=1)
 _CENTER = dict(x=0, y=0, z=0)
-CAMERAS = {
-    "포수 시점":    dict(eye=dict(x=0.0, y=2.4, z=0.15), up=_UP_Z, center=_CENTER),
-    "투수 뒤 시점": dict(eye=dict(x=0.0, y=-2.4, z=0.15), up=_UP_Z, center=_CENTER),
-    "1루 측면":    dict(eye=dict(x=2.4, y=0.0, z=0.30), up=_UP_Z, center=_CENTER),
-    "위에서":      dict(eye=dict(x=0.0, y=0.0, z=2.6), up=dict(x=0, y=1, z=0), center=_CENTER),
+
+# 각 시점: camera + 축 비율.
+#  - 포수/투수 뒤: 정면 뷰가 부감으로 뭉개지지 않도록 aspectmode='manual'로 y축을 압축
+#    (실제 거리 비율은 왜곡되지만 좌우 break·상하 drop이 정면에서 보임)
+#  - 측면/위에서: 실제 비율(aspectmode='data') 유지
+_ASPECT_FRONT = dict(x=1.0, y=2.2, z=1.0)
+VIEWS = {
+    "포수 시점":    dict(camera=dict(eye=dict(x=0.0, y=1.9, z=0.25), up=_UP_Z, center=_CENTER),
+                     aspectmode="manual", aspectratio=_ASPECT_FRONT),
+    "투수 뒤 시점": dict(camera=dict(eye=dict(x=0.0, y=-1.9, z=0.25), up=_UP_Z, center=_CENTER),
+                     aspectmode="manual", aspectratio=_ASPECT_FRONT),
+    "1루 측면":    dict(camera=dict(eye=dict(x=2.4, y=0.0, z=0.30), up=_UP_Z, center=_CENTER),
+                     aspectmode="data", aspectratio=None),
+    "위에서":      dict(camera=dict(eye=dict(x=0.0, y=0.0, z=2.6), up=dict(x=0, y=1, z=0), center=_CENTER),
+                     aspectmode="data", aspectratio=None),
 }
 
 # ---------------------------------------------------------------------------
@@ -164,32 +174,143 @@ def field_traces():
     return t
 
 
+# ---------------------------------------------------------------------------
+# 투수 자세(암 슬롯) — 릴리스 순간 정지 자세
+#   theta: 어깨 기준 투구팔을 들어올린 각도[도] (수평=0, 수직=90, 언더=음수)
+#   우투수 기준. 투구팔은 몸의 -x(글러브 반대) 쪽으로 뻗는다.
+#   손끝(릴리스 포인트)이 곧 공 궤적의 출발점이 된다.
+# ---------------------------------------------------------------------------
+POSTURES = {
+    "오버핸드":  85,
+    "스리쿼터":  55,
+    "사이드암":  12,
+    "언더핸드": -22,
+}
+DEFAULT_POSTURE = "스리쿼터"
+
+SH_THROW = np.array([-0.08, 0.0, 1.48])   # 투구팔 어깨 위치
+ARM_LEN = 0.74                            # 어깨~손끝 길이[m]
+
+
+def release_point(theta):
+    """암 슬롯 각도 -> 릴리스 포인트(손끝) 좌표. y=0 평면."""
+    th = np.radians(theta)
+    return SH_THROW + ARM_LEN * np.array([-np.cos(th), 0.0, np.sin(th)])
+
+
+def pitcher_visual(theta, rel, visible):
+    """릴리스 순간 정지 자세의 투수를 단순 골격(stick figure)으로 표현.
+    손끝은 정확히 rel(릴리스 포인트)에 위치한다."""
+    sh_t = SH_THROW
+    sh_g = np.array([0.32, 0.02, 1.44])               # 글러브팔 어깨
+    neck = np.array([0.10, 0.00, 1.56])
+    head = np.array([0.12, -0.02, 1.74])
+    hip = np.array([0.10, 0.10, 0.95])
+    elbow_t = sh_t + 0.5 * (rel - sh_t) + np.array([0.0, 0.06, 0.0])  # 투구팔 팔꿈치
+    elbow_g = sh_g + np.array([0.10, 0.22, -0.18])    # 글러브팔
+    hand_g = np.array([0.34, 0.40, 1.28])
+    knee_f = np.array([0.12, 0.40, 0.55])             # 앞다리(홈쪽 착지)
+    foot_f = np.array([0.14, 0.68, 0.06])
+    knee_b = np.array([-0.04, -0.28, 0.55])           # 뒷다리(마운드 쪽)
+    foot_b = np.array([-0.10, -0.62, 0.28])
+
+    segs = [
+        [hip, neck], [neck, head],                    # 척추~머리
+        [sh_t, neck, sh_g],                           # 어깨선
+        [sh_t, elbow_t, rel],                         # 투구팔 -> 손끝(릴리스)
+        [sh_g, elbow_g, hand_g],                      # 글러브팔
+        [hip, knee_f, foot_f], [hip, knee_b, foot_b], # 다리
+    ]
+    xs, ys, zs = [], [], []
+    for seg in segs:
+        for p in seg:
+            xs.append(p[0]); ys.append(p[1]); zs.append(p[2])
+        xs.append(None); ys.append(None); zs.append(None)
+
+    skel = go.Scatter3d(x=xs, y=ys, z=zs, mode="lines",
+                        line=dict(color="#1f3b8c", width=8),
+                        visible=visible, showlegend=False, hoverinfo="skip")
+    head_tr = go.Scatter3d(x=[head[0]], y=[head[1]], z=[head[2]], mode="markers",
+                          marker=dict(size=13, color="#f0c8a0"),
+                          visible=visible, showlegend=False, hoverinfo="skip")
+    glove_tr = go.Scatter3d(x=[hand_g[0]], y=[hand_g[1]], z=[hand_g[2]], mode="markers",
+                           marker=dict(size=11, color="#5a3a1a"),
+                           visible=visible, showlegend=False, hoverinfo="skip")
+    ball_tr = go.Scatter3d(x=[rel[0]], y=[rel[1]], z=[rel[2]], mode="markers",
+                          marker=dict(size=6, color="white",
+                                      line=dict(color="#cc0000", width=1)),
+                          visible=visible, showlegend=False, hoverinfo="skip")
+    return [skel, head_tr, glove_tr, ball_tr]
+
+
+# --- figure 빌드: 야구장(고정) + 자세별 (투수 + 궤적) 블록 ---
 fig2 = go.Figure()
-for tr in field_traces():        # 야구장(배경) 먼저
+_field = field_traces()
+for tr in _field:
     fig2.add_trace(tr)
-for name, r in res.items():
-    fig2.add_trace(go.Scatter3d(
-        x=r["x"], y=r["y"], z=r["z"], mode="lines",
-        line=dict(width=6, color=r["color"]), name=name,
-        hovertemplate=f"<b>{name}</b><br>x=%{{x:.2f}} y=%{{y:.2f}} z=%{{z:.2f}}<extra></extra>"))
-    fig2.add_trace(go.Scatter3d(
-        x=[r["x"][-1]], y=[r["y"][-1]], z=[r["z"][-1]], mode="markers",
-        marker=dict(size=4, color=r["color"]), showlegend=False))
+N_FIELD = len(_field)
+
+posture_index = {}            # 자세명 -> (시작 trace 인덱스, 개수)
+for pname, theta in POSTURES.items():
+    rel = release_point(theta)
+    res_p = run_all(release_pos=tuple(rel))     # 손끝에서 출발하는 궤적 재계산
+    vis = (pname == DEFAULT_POSTURE)
+    start = len(fig2.data)
+    for tr in pitcher_visual(theta, rel, vis):
+        fig2.add_trace(tr)
+    for name, r in res_p.items():
+        fig2.add_trace(go.Scatter3d(
+            x=r["x"], y=r["y"], z=r["z"], mode="lines",
+            line=dict(width=6, color=r["color"]), name=name, visible=vis,
+            hovertemplate=f"<b>{name}</b><br>x=%{{x:.2f}} y=%{{y:.2f}} z=%{{z:.2f}}<extra></extra>"))
+        fig2.add_trace(go.Scatter3d(
+            x=[r["x"][-1]], y=[r["y"][-1]], z=[r["z"][-1]], mode="markers",
+            marker=dict(size=4, color=r["color"]),
+            showlegend=False, visible=vis, hoverinfo="skip"))
+    posture_index[pname] = (start, len(fig2.data) - start)
+N_TOTAL = len(fig2.data)
+
+
+def posture_visible(pname):
+    """자세 버튼용 visible 배열: 야구장은 항상, 선택 자세 블록만 표시."""
+    v = [False] * N_TOTAL
+    for i in range(N_FIELD):
+        v[i] = True
+    s, c = posture_index[pname]
+    for i in range(s, s + c):
+        v[i] = True
+    return v
+def _scene_args(v):
+    """버튼 relayout용: 카메라 + 축 비율을 함께 적용."""
+    a = {"scene.camera": v["camera"], "scene.aspectmode": v["aspectmode"]}
+    if v["aspectratio"] is not None:
+        a["scene.aspectratio"] = v["aspectratio"]
+    return a
+
+
+_DEFAULT = VIEWS["포수 시점"]
 fig2.update_layout(
     title="야구 구질 3D 궤적 (버튼으로 시점 전환, 우투수 기준)",
     scene=dict(xaxis_title="x 좌우 [m]", yaxis_title="y 투수→포수 [m]",
-               zaxis_title="z 상하 [m]", aspectmode="data",
+               zaxis_title="z 상하 [m]",
+               aspectmode=_DEFAULT["aspectmode"],
+               aspectratio=_DEFAULT["aspectratio"],
                dragmode="turntable",                 # 드래그해도 화면이 눕지 않음(상하 고정)
-               camera=CAMERAS["포수 시점"]),           # 기본을 포수 시점으로
-    legend=dict(x=0, y=1), autosize=True, margin=dict(l=0, r=0, t=48, b=0),
-    updatemenus=[dict(
-        type="buttons", direction="right", showactive=True,
-        x=0.5, y=1.02, xanchor="center", yanchor="bottom",
-        pad=dict(t=2, b=2),
-        buttons=[dict(label=name, method="relayout",
-                      args=[{"scene.camera": cam}])
-                 for name, cam in CAMERAS.items()],
-    )])
+               camera=_DEFAULT["camera"]),            # 기본을 포수 시점으로
+    legend=dict(x=0, y=1), autosize=True, margin=dict(l=0, r=0, t=70, b=0),
+    updatemenus=[
+        dict(   # 시점 전환 (카메라)
+            type="buttons", direction="right", showactive=True,
+            x=0.5, y=1.02, xanchor="center", yanchor="bottom", pad=dict(t=2, b=2),
+            buttons=[dict(label=name, method="relayout", args=[_scene_args(v)])
+                     for name, v in VIEWS.items()]),
+        dict(   # 투수 자세(암 슬롯) 전환
+            type="buttons", direction="right", showactive=True,
+            x=0.5, y=1.09, xanchor="center", yanchor="bottom", pad=dict(t=2, b=2),
+            buttons=[dict(label=name, method="update",
+                          args=[{"visible": posture_visible(name)}])
+                     for name in POSTURES]),
+    ])
 fig2.write_html(
     _html_path,
     include_plotlyjs="cdn",
