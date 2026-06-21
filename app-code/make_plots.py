@@ -54,13 +54,35 @@ ax3.legend(fontsize=7)
 plt.tight_layout()
 OUTPUT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "app-output")
 os.makedirs(OUTPUT_DIR, exist_ok=True)
-_html_path = os.path.join(OUTPUT_DIR, "pittch-line-v002-fullscreen-responsive.html")
+_html_path = os.path.join(OUTPUT_DIR, "pittch-line-v003-catcher-view-presets.html")
 _png_path = os.path.join(OUTPUT_DIR, "pittch-line.png")
 plt.savefig(_png_path, dpi=130, facecolor="white")
 print(f"saved {_png_path}")
 
 # ============================ plotly 인터랙티브 ============================
 import plotly.graph_objects as go
+
+# ---------------------------------------------------------------------------
+# 시점(카메라) 프리셋
+#   eye    : 카메라 위치 (scene 정규화 좌표; 부호가 어느 축 끝에서 보는지를 결정)
+#   center : 바라보는 중심
+#   up     : 화면의 '위' 방향 (z=상하를 위로 두면 자연스러움)
+#
+#   좌표계: +y=투수→포수, +z=위, +x=포수 시점 오른쪽
+#   - 포수 시점  : +y 끝(홈플레이트 뒤)에서 -y(투수)를 바라봄  -> eye.y 양수
+#   - 투수 뒤 시점: -y 끝(투수 뒤)에서 +y(포수)를 바라봄       -> eye.y 음수 (중계 센터 카메라와 유사)
+#   - 1루 측면   : +x 쪽에서 바라봄
+#   - 위에서     : +z 위에서 내려다봄 (up을 +y로 두어 투구 방향이 화면 위로)
+# ---------------------------------------------------------------------------
+_UP_Z = dict(x=0, y=0, z=1)
+_CENTER = dict(x=0, y=0, z=0)
+CAMERAS = {
+    "포수 시점":    dict(eye=dict(x=0.0, y=2.4, z=0.15), up=_UP_Z, center=_CENTER),
+    "투수 뒤 시점": dict(eye=dict(x=0.0, y=-2.4, z=0.15), up=_UP_Z, center=_CENTER),
+    "1루 측면":    dict(eye=dict(x=2.4, y=0.0, z=0.30), up=_UP_Z, center=_CENTER),
+    "위에서":      dict(eye=dict(x=0.0, y=0.0, z=2.6), up=dict(x=0, y=1, z=0), center=_CENTER),
+}
+
 fig2 = go.Figure()
 for name, r in res.items():
     fig2.add_trace(go.Scatter3d(
@@ -71,11 +93,20 @@ for name, r in res.items():
         x=[r["x"][-1]], y=[r["y"][-1]], z=[r["z"][-1]], mode="markers",
         marker=dict(size=4, color=r["color"]), showlegend=False))
 fig2.update_layout(
-    title="야구 구질 3D 궤적 (드래그하여 회전, 우투수 기준)",
+    title="야구 구질 3D 궤적 (버튼으로 시점 전환, 우투수 기준)",
     scene=dict(xaxis_title="x 좌우 [m]", yaxis_title="y 투수→포수 [m]",
                zaxis_title="z 상하 [m]", aspectmode="data",
-               camera=dict(eye=dict(x=1.6, y=-1.6, z=0.7))),
-    legend=dict(x=0, y=1), autosize=True, margin=dict(l=0, r=0, t=48, b=0))
+               dragmode="turntable",                 # 드래그해도 화면이 눕지 않음(상하 고정)
+               camera=CAMERAS["포수 시점"]),           # 기본을 포수 시점으로
+    legend=dict(x=0, y=1), autosize=True, margin=dict(l=0, r=0, t=48, b=0),
+    updatemenus=[dict(
+        type="buttons", direction="right", showactive=True,
+        x=0.5, y=1.02, xanchor="center", yanchor="bottom",
+        pad=dict(t=2, b=2),
+        buttons=[dict(label=name, method="relayout",
+                      args=[{"scene.camera": cam}])
+                 for name, cam in CAMERAS.items()],
+    )])
 fig2.write_html(
     _html_path,
     include_plotlyjs="cdn",
