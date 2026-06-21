@@ -1,5 +1,6 @@
 """구질 궤적 시각화: matplotlib 정적 3패널 PNG + plotly 인터랙티브 HTML"""
 import os
+import shutil
 import numpy as np
 import matplotlib
 matplotlib.use("Agg")
@@ -79,3 +80,8 @@ fig2.update_layout(
 _html_path = os.path.join(OUTPUT_DIR, "pittch-line-v1-simulation-initialized.html")
 fig2.write_html(_html_path, include_plotlyjs="cdn")
 print(f"saved {_html_path}")
+
+# 루트 index.html = 이 버전 HTML의 완전 복사본 (기본 주소로 최신본을 그대로 로드)
+_index_path = os.path.join(OUTPUT_DIR, "index.html")
+shutil.copyfile(_html_path, _index_path)
+print(f"saved {_index_path}")
