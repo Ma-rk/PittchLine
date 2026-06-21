@@ -1,10 +1,15 @@
 """구질 궤적 시각화: matplotlib 정적 3패널 PNG + plotly 인터랙티브 HTML"""
+import os
 import numpy as np
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 from mpl_toolkits.mplot3d import Axes3D  # noqa
 from pittch_line import run_all
+
+# 모든 산출물은 repo 루트의 app-output 폴더로 출력 (실행 위치와 무관하게 동작)
+OUTPUT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "app-output")
+os.makedirs(OUTPUT_DIR, exist_ok=True)
 
 res = run_all()
 
@@ -50,8 +55,9 @@ ax3.grid(alpha=0.3)
 ax3.legend(fontsize=7)
 
 plt.tight_layout()
-plt.savefig("pitch_trajectories.png", dpi=130, facecolor="white")
-print("saved pitch_trajectories.png")
+_png_path = os.path.join(OUTPUT_DIR, "pittch-line.png")
+plt.savefig(_png_path, dpi=130, facecolor="white")
+print(f"saved {_png_path}")
 
 # ============================ plotly 인터랙티브 ============================
 import plotly.graph_objects as go
@@ -70,5 +76,6 @@ fig2.update_layout(
                zaxis_title="z 상하 [m]", aspectmode="data",
                camera=dict(eye=dict(x=1.6, y=-1.6, z=0.7))),
     legend=dict(x=0, y=1), width=950, height=700)
-fig2.write_html("pitch_trajectories.html", include_plotlyjs="cdn")
-print("saved pitch_trajectories.html")
+_html_path = os.path.join(OUTPUT_DIR, "pittch-line-v1-simulation-initialized.html")
+fig2.write_html(_html_path, include_plotlyjs="cdn")
+print(f"saved {_html_path}")
