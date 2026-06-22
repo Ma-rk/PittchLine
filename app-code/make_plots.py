@@ -54,7 +54,7 @@ ax3.legend(fontsize=7)
 plt.tight_layout()
 OUTPUT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "app-output")
 os.makedirs(OUTPUT_DIR, exist_ok=True)
-_html_path = os.path.join(OUTPUT_DIR, "pittch-line-v008-fixed-view-handedness.html")
+_html_path = os.path.join(OUTPUT_DIR, "pittch-line-v009-custom-controls-batter.html")
 _png_path = os.path.join(OUTPUT_DIR, "pittch-line.png")
 plt.savefig(_png_path, dpi=130, facecolor="white")
 print(f"saved {_png_path}")
@@ -290,7 +290,67 @@ def pitcher_mesh(theta, visible, x_sign=1):
     return [mesh, ball]
 
 
-# --- figure 빌드: 야구장(고정) + (손잡이 × 자세)별 (투수 + 궤적) 블록 ---
+# ---------------------------------------------------------------------------
+# 타자 (LG 트윈스 홈 유니폼 느낌: 흰 유니폼 + 레드 모자/포인트)
+#   스윙 임팩트 자세 — 배트가 투구 라인(y)에 직각(x축 방향)으로 나간 순간
+#   side=+1: 좌타(+x, 1루 쪽 타석), side=-1: 우타(-x, 3루 쪽 타석; x미러)
+# ---------------------------------------------------------------------------
+BAT_BOX_X = 0.72        # 타석 중심 x
+BAT_Y = 16.9            # 타석 y (홈플레이트 근처)
+_UNI, _RED, _BAT, _SKIN = "#f2f2f2", "#c4172c", "#9c6b3f", "#e9c9a8"
+
+
+def _batter_parts():
+    """좌타 기준 로컬 부위 목록: (p0, p1, r0, r1, sides, color)."""
+    sh_l = np.array([-0.19, 0.0, 1.36]); sh_r = np.array([0.19, 0.0, 1.36])
+    neck = np.array([0.0, 0.0, 1.42]); head = np.array([0.02, 0.0, 1.60])
+    pelvis = np.array([0.0, 0.0, 0.92])
+    hip_l = np.array([-0.12, 0.0, 0.88]); hip_r = np.array([0.12, 0.0, 0.88])
+    hand = np.array([-0.18, 0.02, 1.06])             # 모은 양손(그립)
+    el_l = np.array([-0.32, 0.0, 1.16]); el_r = np.array([0.0, 0.05, 1.10])
+    bat_end = np.array([-1.20, 0.03, 1.14])          # 배트 끝 (직각 = -x)
+    knee_l = np.array([-0.20, 0.05, 0.50]); foot_l = np.array([-0.28, 0.06, 0.0])
+    knee_r = np.array([0.24, 0.05, 0.50]); foot_r = np.array([0.34, 0.06, 0.0])
+    P = []
+    def seg(a, b, r0, r1, c, s=5): P.append((a, b, r0, r1, s, c))
+    seg(pelvis, neck, 0.15, 0.13, _UNI, 6)                          # 몸통
+    seg(neck, head + np.array([0, 0, -0.06]), 0.055, 0.06, _SKIN, 5)  # 목
+    seg(head + np.array([0, 0, -0.08]), head + np.array([0, 0, 0.09]),
+        0.095, 0.085, _RED, 6)                                       # 머리(모자=레드)
+    seg(sh_l, sh_r, 0.07, 0.07, _UNI, 5)                            # 어깨
+    seg(hip_l, hip_r, 0.09, 0.09, _UNI, 5)                          # 골반
+    seg(sh_l, el_l, 0.05, 0.045, _UNI, 5); seg(el_l, hand, 0.045, 0.038, _SKIN, 5)
+    seg(sh_r, el_r, 0.05, 0.045, _UNI, 5); seg(el_r, hand, 0.045, 0.038, _SKIN, 5)
+    seg(hand, bat_end, 0.028, 0.022, _BAT, 6)                       # 배트
+    seg(hip_l, knee_l, 0.08, 0.065, _UNI, 5); seg(knee_l, foot_l, 0.06, 0.045, _UNI, 5)
+    seg(hip_r, knee_r, 0.08, 0.065, _UNI, 5); seg(knee_r, foot_r, 0.06, 0.045, _UNI, 5)
+    return P
+
+
+def batter_mesh(side, visible):
+    """타자 Mesh3d 와 기본 월드 정점(JS 키·위치 변환용)을 반환."""
+    cx = side * BAT_BOX_X
+    V, F, FC = [], [], []
+    for (a, b, r0, r1, s, c) in _batter_parts():
+        verts, faces = _cyl(a, b, r0, r1, s)
+        off = len(V)
+        V.extend(verts)
+        for f in faces:
+            F.append((f[0] + off, f[1] + off, f[2] + off))
+            FC.append(c)
+    X = [side * p[0] + cx for p in V]      # 우타는 x미러
+    Y = [p[1] + BAT_Y for p in V]
+    Z = [p[2] for p in V]
+    mesh = go.Mesh3d(
+        x=X, y=Y, z=Z,
+        i=[f[0] for f in F], j=[f[1] for f in F], k=[f[2] for f in F],
+        facecolor=FC, flatshading=True,
+        lighting=dict(ambient=0.55, diffuse=0.7, specular=0.25, roughness=0.6),
+        visible=visible, showlegend=False, hoverinfo="skip", name="batter")
+    return mesh, [X, Y, Z]
+    return mesh, [X, Y, Z]
+
+
 # 좌투수(원본)와 우투수(x축 거울 반전)를 모두 미리 그려두고 visible로 토글.
 HANDS = [("좌투수", +1), ("우투수", -1)]   # +1=원본, -1=x미러
 DEFAULT_HAND = "좌투수"
@@ -304,41 +364,39 @@ N_FIELD = len(_field)
 # 궤적은 좌투 기준으로 자세별 1회만 계산하고, 우투는 x부호만 반전하여 재사용
 _res_cache = {pn: run_all_aimed(tuple(release_point(th))) for pn, th in POSTURES.items()}
 
-block_index = {}              # (손잡이, 자세) -> (시작 trace 인덱스, 개수)
+block_index = {}              # "손잡이|자세" -> [시작 trace 인덱스, 개수]
 for hand_label, s in HANDS:
     for pname, theta in POSTURES.items():
         res_p = _res_cache[pname]
-        vis = (hand_label == DEFAULT_HAND and pname == DEFAULT_POSTURE)
         start = len(fig2.data)
-        for tr in pitcher_mesh(theta, vis, x_sign=s):
+        for tr in pitcher_mesh(theta, False, x_sign=s):
             fig2.add_trace(tr)
         for name, r in res_p.items():
             xs = [s * v for v in r["x"]]                 # 우투면 x 거울 반전
             fig2.add_trace(go.Scatter3d(
                 x=xs, y=r["y"], z=r["z"], mode="lines",
-                line=dict(width=6, color=r["color"]), name=name, visible=vis,
+                line=dict(width=6, color=r["color"]), name=name, visible=False,
                 hovertemplate=f"<b>{name}</b><br>x=%{{x:.2f}} y=%{{y:.2f}} z=%{{z:.2f}}<extra></extra>"))
             fig2.add_trace(go.Scatter3d(
                 x=[xs[-1]], y=[r["y"][-1]], z=[r["z"][-1]], mode="markers",
                 marker=dict(size=4, color=r["color"]),
-                showlegend=False, visible=vis, hoverinfo="skip"))
-        block_index[(hand_label, pname)] = (start, len(fig2.data) - start)
+                showlegend=False, visible=False, hoverinfo="skip"))
+        block_index[f"{hand_label}|{pname}"] = [start, len(fig2.data) - start]
+
+# 타자(좌타/우타) — 기본 숨김. JS가 on/off + 키·위치 변환
+_bat_left_idx = len(fig2.data)
+_m, _bl = batter_mesh(+1, False); fig2.add_trace(_m)
+_bat_right_idx = len(fig2.data)
+_m, _br = batter_mesh(-1, False); fig2.add_trace(_m)
 N_TOTAL = len(fig2.data)
 
-
-def make_visible(hand_label, pname):
-    """버튼용 visible 배열: 야구장은 항상, 선택한 (손잡이, 자세) 블록만 표시."""
-    v = [False] * N_TOTAL
-    for i in range(N_FIELD):
-        v[i] = True
-    s, c = block_index[(hand_label, pname)]
-    for i in range(s, s + c):
-        v[i] = True
-    return v
+# 기본 보이는 조합(좌투수·스리쿼터)만 켜 둔다
+_def_blk = block_index[f"{DEFAULT_HAND}|{DEFAULT_POSTURE}"]
+for i in range(_def_blk[0], _def_blk[0] + _def_blk[1]):
+    fig2.data[i].visible = True
 
 
 def _scene_args(v):
-    """버튼 relayout용: 카메라 + 축 비율을 함께 적용."""
     a = {"scene.camera": v["camera"], "scene.aspectmode": v["aspectmode"]}
     if v["aspectratio"] is not None:
         a["scene.aspectratio"] = v["aspectratio"]
@@ -347,54 +405,144 @@ def _scene_args(v):
 
 _DEFAULT = VIEWS["포수 시점"]
 fig2.update_layout(
-    title="야구 구질 3D 궤적 (좌/우투수·자세·시점 전환)",
     scene=dict(xaxis=dict(title="x 좌우 [m]", range=_XR),
                yaxis=dict(title="y 투수→포수 [m]", range=_YR),
                zaxis=dict(title="z 상하 [m]", range=_ZR),
-               aspectmode=_DEFAULT["aspectmode"],
-               aspectratio=_DEFAULT["aspectratio"],
-               dragmode="turntable",                 # 드래그해도 화면이 눕지 않음(상하 고정)
-               camera=_DEFAULT["camera"]),            # 기본을 포수 시점으로
-    legend=dict(x=0, y=1), autosize=True, margin=dict(l=0, r=0, t=92, b=0),
-    annotations=[
-        dict(text="우투", x=0.255, y=1.105, xref="paper", yref="paper",
-             showarrow=False, font=dict(size=12)),
-        dict(text="좌투", x=0.255, y=1.175, xref="paper", yref="paper",
-             showarrow=False, font=dict(size=12)),
-    ],
-    updatemenus=[
-        dict(   # 시점 전환 (카메라) — 자세/손잡이와 독립
-            type="buttons", direction="right", showactive=True,
-            x=0.5, y=1.02, xanchor="center", yanchor="bottom", pad=dict(t=2, b=2),
-            buttons=[dict(label=name, method="relayout", args=[_scene_args(v)])
-                     for name, v in VIEWS.items()]),
-        dict(   # 우투수 자세 (암 슬롯)
-            type="buttons", direction="right", showactive=True,
-            x=0.5, y=1.09, xanchor="center", yanchor="bottom", pad=dict(t=2, b=2),
-            buttons=[dict(label=pn, method="update",
-                          args=[{"visible": make_visible("우투수", pn)}])
-                     for pn in POSTURES]),
-        dict(   # 좌투수 자세 (암 슬롯)
-            type="buttons", direction="right", showactive=True,
-            x=0.5, y=1.16, xanchor="center", yanchor="bottom", pad=dict(t=2, b=2),
-            buttons=[dict(label=pn, method="update",
-                          args=[{"visible": make_visible("좌투수", pn)}])
-                     for pn in POSTURES]),
-    ])
-fig2.write_html(
-    _html_path,
-    include_plotlyjs="cdn",
-    full_html=True,
-    default_width="100%",
-    default_height="100vh",
-    config={"responsive": True},
+               aspectmode=_DEFAULT["aspectmode"], aspectratio=_DEFAULT["aspectratio"],
+               dragmode="turntable", camera=_DEFAULT["camera"]),
+    legend=dict(x=0, y=1, bgcolor="rgba(255,255,255,0.6)"),
+    margin=dict(l=0, r=0, t=0, b=0), autosize=True)
+
+# --- 커스텀 페이지 조립: 상단 컨트롤 패널 + 투구공간(plotly + 테두리) ---
+import json
+_plot_div = fig2.to_html(include_plotlyjs="cdn", full_html=False, div_id="plot",
+                         default_width="100%", default_height="100%",
+                         config={"responsive": True})
+
+_meta = dict(
+    N_FIELD=N_FIELD, N_TOTAL=N_TOTAL,
+    blocks=block_index,
+    hands=[h for h, _ in HANDS],
+    postures=list(POSTURES.keys()),
+    views={name: _scene_args(v) for name, v in VIEWS.items()},
+    batLeft=_bat_left_idx, batRight=_bat_right_idx,
+    baseLeft=_bl, baseRight=_br,
+    defHand=DEFAULT_HAND, defPosture=DEFAULT_POSTURE, defView="포수 시점",
 )
-# 브라우저 기본 여백 제거 → 상하좌우 빈 공간 없이 꽉 채움
-with open(_html_path, encoding="utf-8") as f:
-    _html = f.read()
-_html = _html.replace("<head>", "<head><style>html,body{margin:0;padding:0;height:100%;overflow:hidden;}</style>", 1)
+
+_PAGE = """<!DOCTYPE html><html><head><meta charset="utf-8">
+<style>
+  html,body{{margin:0;padding:0;height:100%;font-family:'Segoe UI',-apple-system,sans-serif;background:#fafafa;}}
+  #app-code{{display:flex;flex-direction:column;height:100vh;box-sizing:border-box;}}
+  #panel{{flex:0 0 auto;padding:10px 14px;background:#fff;border-bottom:1px solid #e3e3e6;
+          display:flex;flex-wrap:wrap;gap:18px;align-items:center;}}
+  .grp{{display:flex;align-items:center;gap:8px;}}
+  .grp>.lbl{{font-size:12px;color:#666;font-weight:600;white-space:nowrap;}}
+  .seg{{display:inline-flex;border:1px solid #c9ccd1;border-radius:8px;overflow:hidden;}}
+  .seg input{{display:none;}}
+  .seg label{{padding:6px 12px;font-size:13px;cursor:pointer;background:#fff;color:#333;
+              border-right:1px solid #e3e3e6;user-select:none;}}
+  .seg label:last-of-type{{border-right:none;}}
+  .seg input:checked+label{{background:#2f6df0;color:#fff;}}
+  .chk{{display:inline-flex;align-items:center;gap:5px;font-size:13px;cursor:pointer;}}
+  .step{{display:inline-flex;align-items:center;gap:4px;}}
+  .step button{{width:28px;height:28px;border:1px solid #c9ccd1;background:#fff;border-radius:6px;
+                cursor:pointer;font-size:15px;line-height:1;}}
+  .step button:hover{{background:#eef2ff;}}
+  .pad{{display:grid;grid-template-columns:repeat(3,26px);grid-template-rows:repeat(3,26px);gap:2px;}}
+  .pad button{{border:1px solid #c9ccd1;background:#fff;border-radius:5px;cursor:pointer;font-size:13px;}}
+  .pad button:hover{{background:#eef2ff;}}
+  .pad .sp{{border:none;background:transparent;cursor:default;}}
+  #space{{flex:1 1 auto;margin:10px;border:2px solid #c9ccd1;border-radius:10px;
+          background:#fff;overflow:hidden;position:relative;}}
+  #plot{{width:100%;height:100%;}}
+</style></head><body>
+<div id="app-code">
+  <div id="panel">
+    <div class="grp"><span class="lbl">시점</span><span class="seg" id="seg-view"></span></div>
+    <div class="grp"><span class="lbl">투수</span><span class="seg" id="seg-hand"></span></div>
+    <div class="grp"><span class="lbl">자세</span><span class="seg" id="seg-pos"></span></div>
+    <div class="grp"><span class="lbl">타자</span>
+      <label class="chk"><input type="checkbox" id="bat-left">좌타</label>
+      <label class="chk"><input type="checkbox" id="bat-right">우타</label>
+    </div>
+    <div class="grp"><span class="lbl">타자 키</span>
+      <span class="step"><button id="h-dn">−</button><span id="h-val" style="font-size:12px;width:48px;text-align:center;">175cm</span><button id="h-up">+</button></span>
+    </div>
+    <div class="grp"><span class="lbl">타자 위치</span>
+      <div class="pad">
+        <button class="sp"></button><button id="p-pit" title="투수 방향">▲</button><button class="sp"></button>
+        <button id="p-near" title="홈에 가까이">◀</button><button class="sp"></button><button id="p-far" title="홈에서 멀리">▶</button>
+        <button class="sp"></button><button id="p-cat" title="포수 방향">▼</button><button class="sp"></button>
+      </div>
+    </div>
+  </div>
+  <div id="space">{plot_div}</div>
+</div>
+<script>
+const META = {meta};
+const GD = document.getElementById('plot');
+const state = {{hand: META.defHand, posture: META.defPosture, view: META.defView,
+                leftBat:false, rightBat:false, height:1.0, offY:0.0, offHome:0.0}};
+const BASE_H = 1.75, STEP = 0.05;
+
+function seg(container, items, current, onPick){{
+  const c = document.getElementById(container); c.innerHTML='';
+  items.forEach((it,idx)=>{{
+    const id = container+'-'+idx;
+    const inp = document.createElement('input'); inp.type='radio'; inp.name=container; inp.id=id;
+    if(it===current) inp.checked=true;
+    const lab = document.createElement('label'); lab.htmlFor=id; lab.textContent=it;
+    inp.onchange=()=>onPick(it);
+    c.appendChild(inp); c.appendChild(lab);
+  }});
+}}
+
+function currentVisible(){{
+  const vis = new Array(META.N_TOTAL).fill(false);
+  for(let i=0;i<META.N_FIELD;i++) vis[i]=true;
+  const blk = META.blocks[state.hand+'|'+state.posture];
+  for(let i=blk[0];i<blk[0]+blk[1];i++) vis[i]=true;
+  if(state.leftBat) vis[META.batLeft]=true;
+  if(state.rightBat) vis[META.batRight]=true;
+  return vis;
+}}
+function refreshVisible(){{
+  const idx=[...Array(META.N_TOTAL).keys()];
+  Plotly.restyle(GD, {{visible: currentVisible()}}, idx);
+}}
+function transform(side, base){{
+  const k=state.height, oy=state.offY, oh=state.offHome, n=base[0].length;
+  const X=new Array(n),Y=new Array(n),Z=new Array(n);
+  for(let i=0;i<n;i++){{ X[i]=base[0][i]+(-side)*oh; Y[i]=base[1][i]+oy; Z[i]=base[2][i]*k; }}
+  return [X,Y,Z];
+}}
+function refreshBatters(){{
+  const l=transform(+1,META.baseLeft), r=transform(-1,META.baseRight);
+  Plotly.restyle(GD, {{x:[l[0]],y:[l[1]],z:[l[2]]}}, [META.batLeft]);
+  Plotly.restyle(GD, {{x:[r[0]],y:[r[1]],z:[r[2]]}}, [META.batRight]);
+}}
+function setView(name){{ state.view=name; Plotly.relayout(GD, META.views[name]); }}
+
+seg('seg-view', Object.keys(META.views), state.view, setView);
+seg('seg-hand', META.hands, state.hand, v=>{{state.hand=v; refreshVisible();}});
+seg('seg-pos', META.postures, state.posture, v=>{{state.posture=v; refreshVisible();}});
+
+document.getElementById('bat-left').onchange=e=>{{state.leftBat=e.target.checked; refreshVisible();}};
+document.getElementById('bat-right').onchange=e=>{{state.rightBat=e.target.checked; refreshVisible();}};
+
+function updH(){{ document.getElementById('h-val').textContent=Math.round(BASE_H*state.height*100)+'cm'; }}
+document.getElementById('h-up').onclick=()=>{{ if(BASE_H*state.height<2.10){{state.height+=STEP/BASE_H; updH(); refreshBatters();}} }};
+document.getElementById('h-dn').onclick=()=>{{ if(BASE_H*state.height>1.50){{state.height-=STEP/BASE_H; updH(); refreshBatters();}} }};
+document.getElementById('p-pit').onclick=()=>{{ if(state.offY>-1.2){{state.offY-=STEP; refreshBatters();}} }};
+document.getElementById('p-cat').onclick=()=>{{ if(state.offY<1.2){{state.offY+=STEP; refreshBatters();}} }};
+document.getElementById('p-near').onclick=()=>{{ if(state.offHome<0.55){{state.offHome+=STEP; refreshBatters();}} }};
+document.getElementById('p-far').onclick=()=>{{ if(state.offHome>-0.35){{state.offHome-=STEP; refreshBatters();}} }};
+updH();
+</script></body></html>"""
+
 with open(_html_path, "w", encoding="utf-8") as f:
-    f.write(_html)
+    f.write(_PAGE.format(plot_div=_plot_div, meta=json.dumps(_meta, ensure_ascii=False)))
 print(f"saved {_html_path}")
 _index_path = os.path.join(OUTPUT_DIR, "index.html")
 shutil.copyfile(_html_path, _index_path)
