@@ -64,11 +64,12 @@ def _accel(v, omega):
     return np.array([0.0, 0.0, -G]) + (f_drag + f_magnus) / M_BALL
 
 
-def simulate(speed_mph, spin_rpm, spin_axis, launch_deg=-1.0, release_pos=None):
+def simulate(speed_mph, spin_rpm, spin_axis, launch_deg=-1.0, release_pos=None, v0_vec=None):
     """단일 구질 궤적을 적분한다.
     spin_axis: 회전축 방향 벡터(크기 무관, 내부에서 정규화). spin_rpm 이 실제 회전수.
-    launch_deg: 릴리스 시 수평 대비 발사각(아래로 약간 던지면 음수).
+    launch_deg: 릴리스 시 수평 대비 발사각(아래로 약간 던지면 음수). v0_vec 지정 시 무시.
     release_pos: 릴리스 포인트(공을 놓는 손끝 좌표) [x, y, z]. None이면 기본 높이.
+    v0_vec: 초기 속도 벡터[m/s]를 직접 지정(조준용). None이면 launch_deg로 +y 방향 발사.
     반환: (T, X, Y, Z) 시계열
     """
     speed = speed_mph * MPH_TO_MS
@@ -76,8 +77,11 @@ def simulate(speed_mph, spin_rpm, spin_axis, launch_deg=-1.0, release_pos=None):
     axis /= np.linalg.norm(axis)
     omega = axis * (spin_rpm * RPM_TO_RADS)
 
-    ang = np.radians(launch_deg)
-    v0 = np.array([0.0, speed * np.cos(ang), speed * np.sin(ang)])
+    if v0_vec is not None:
+        v0 = np.array(v0_vec, dtype=float)
+    else:
+        ang = np.radians(launch_deg)
+        v0 = np.array([0.0, speed * np.cos(ang), speed * np.sin(ang)])
     if release_pos is None:
         release_pos = (0.0, 0.0, RELEASE_HEIGHT)
     r0 = np.array(release_pos, dtype=float)
@@ -127,6 +131,26 @@ def run_all(release_pos=None):
     results = {}
     for name, p in PITCHES.items():
         t, x, y, z = simulate(p["speed"], p["spin"], p["axis"], release_pos=release_pos)
+        results[name] = dict(t=t, x=x, y=y, z=z, **p)
+    return results
+
+
+# 스트라이크존 조준 목표: 좌우 중앙, 높이는 중력 낙하를 감안해 존 중심보다 약간 위
+STRIKE_TARGET = (0.0, FLIGHT_DISTANCE, 0.95)
+
+
+def run_all_aimed(release_pos, target=STRIKE_TARGET):
+    """모든 구질을 '릴리스 포인트 -> 스트라이크존 중심' 직선 방향으로 발사한 궤적.
+    초기 조준(영점)은 존 중심을 향하지만, 비행 중 구질별 마그누스·중력으로
+    도착점은 존 주변에 산발한다. (도착점을 강제로 맞추는 역산이 아니라 방향만 조준)"""
+    rel = np.array(release_pos, dtype=float)
+    d = np.array(target, dtype=float) - rel
+    d /= np.linalg.norm(d)
+    results = {}
+    for name, p in PITCHES.items():
+        sp = p["speed"] * MPH_TO_MS
+        t, x, y, z = simulate(p["speed"], p["spin"], p["axis"],
+                              release_pos=release_pos, v0_vec=sp * d)
         results[name] = dict(t=t, x=x, y=y, z=z, **p)
     return results
 

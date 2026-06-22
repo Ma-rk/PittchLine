@@ -6,7 +6,7 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 from mpl_toolkits.mplot3d import Axes3D  # noqa
-from pittch_line import run_all, FLIGHT_DISTANCE
+from pittch_line import run_all, run_all_aimed, FLIGHT_DISTANCE
 
 res = run_all()
 
@@ -54,7 +54,7 @@ ax3.legend(fontsize=7)
 plt.tight_layout()
 OUTPUT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "app-output")
 os.makedirs(OUTPUT_DIR, exist_ok=True)
-_html_path = os.path.join(OUTPUT_DIR, "pittch-line-v007-chrome-dynamic-pose.html")
+_html_path = os.path.join(OUTPUT_DIR, "pittch-line-v008-fixed-view-handedness.html")
 _png_path = os.path.join(OUTPUT_DIR, "pittch-line.png")
 plt.savefig(_png_path, dpi=130, facecolor="white")
 print(f"saved {_png_path}")
@@ -77,17 +77,21 @@ import plotly.graph_objects as go
 _UP_Z = dict(x=0, y=0, z=1)
 _CENTER = dict(x=0, y=0, z=0)
 
-# 각 시점: 카메라 위치. 비율은 모두 실제 물리 비율(aspectmode='data')로 통일
-#  -> manual 압축이 마운드를 타원으로 왜곡하던 문제 제거
+# 고정 축 범위와 그 실제 길이 비율 (모든 시점·자세·손잡이에서 불변)
+_XR, _YR, _ZR = [-2.9, 2.9], [-4.7, 20.2], [0.0, 2.45]
+_AR = dict(x=(_XR[1] - _XR[0]), y=(_YR[1] - _YR[0]), z=(_ZR[1] - _ZR[0]))
+
+# 각 시점: 카메라만 다르고, 박스 비율은 aspectmode='manual'+고정 aspectratio로 못박는다.
+#  -> 데이터 분포(자세/손잡이)와 무관하게 화각·스케일이 전혀 변하지 않음. 비율은 실제값이라 왜곡 없음.
 VIEWS = {
     "포수 시점":    dict(camera=dict(eye=dict(x=0.0, y=1.9, z=0.25), up=_UP_Z, center=_CENTER),
-                     aspectmode="data", aspectratio=None),
+                     aspectmode="manual", aspectratio=_AR),
     "투수 뒤 시점": dict(camera=dict(eye=dict(x=0.0, y=-1.9, z=0.25), up=_UP_Z, center=_CENTER),
-                     aspectmode="data", aspectratio=None),
+                     aspectmode="manual", aspectratio=_AR),
     "1루 측면":    dict(camera=dict(eye=dict(x=2.4, y=0.0, z=0.30), up=_UP_Z, center=_CENTER),
-                     aspectmode="data", aspectratio=None),
+                     aspectmode="manual", aspectratio=_AR),
     "위에서":      dict(camera=dict(eye=dict(x=0.0, y=0.0, z=2.6), up=dict(x=0, y=1, z=0), center=_CENTER),
-                     aspectmode="data", aspectratio=None),
+                     aspectmode="manual", aspectratio=_AR),
 }
 
 # ---------------------------------------------------------------------------
@@ -243,9 +247,9 @@ def _cyl(p0, p1, r0, r1, sides=6):
     return verts, faces
 
 
-def pitcher_mesh(theta, visible):
+def pitcher_mesh(theta, visible, x_sign=1):
     """릴리스 순간 정지 자세를 저폴리곤 금속 인체(듀랄 스타일)로 표현.
-    손끝(hand_t)이 정확히 릴리스 포인트이며 궤적 출발점."""
+    x_sign=+1: 원본(좌투), -1: x축 거울 반전(우투). 손끝이 궤적 출발점."""
     J = _joints(theta)
     V, F = [], []
 
@@ -271,7 +275,7 @@ def pitcher_mesh(theta, visible):
     add(*_cyl(J["knee_b"], J["foot_b"], 0.065, 0.045, 5))              # 뒤 정강이
 
     mesh = go.Mesh3d(
-        x=[p[0] for p in V], y=[p[1] for p in V], z=[p[2] for p in V],
+        x=[x_sign * p[0] for p in V], y=[p[1] for p in V], z=[p[2] for p in V],
         i=[f[0] for f in F], j=[f[1] for f in F], k=[f[2] for f in F],
         color="#cdd2d8", flatshading=True,                       # 크롬 실버
         lighting=dict(ambient=0.30, diffuse=0.55, specular=1.0,
@@ -279,50 +283,60 @@ def pitcher_mesh(theta, visible):
         lightposition=dict(x=120, y=-200, z=320),
         visible=visible, showlegend=False, hoverinfo="skip", name="pitcher")
     ball = go.Scatter3d(
-        x=[J["hand_t"][0]], y=[J["hand_t"][1]], z=[J["hand_t"][2]],
+        x=[x_sign * J["hand_t"][0]], y=[J["hand_t"][1]], z=[J["hand_t"][2]],
         mode="markers", marker=dict(size=6, color="white",
                                     line=dict(color="#cc0000", width=1)),
         visible=visible, showlegend=False, hoverinfo="skip")
     return [mesh, ball]
 
 
-# --- figure 빌드: 야구장(고정) + 자세별 (투수 + 궤적) 블록 ---
+# --- figure 빌드: 야구장(고정) + (손잡이 × 자세)별 (투수 + 궤적) 블록 ---
+# 좌투수(원본)와 우투수(x축 거울 반전)를 모두 미리 그려두고 visible로 토글.
+HANDS = [("좌투수", +1), ("우투수", -1)]   # +1=원본, -1=x미러
+DEFAULT_HAND = "좌투수"
+
 fig2 = go.Figure()
 _field = field_traces()
 for tr in _field:
     fig2.add_trace(tr)
 N_FIELD = len(_field)
 
-posture_index = {}            # 자세명 -> (시작 trace 인덱스, 개수)
-for pname, theta in POSTURES.items():
-    rel = release_point(theta)
-    res_p = run_all(release_pos=tuple(rel))     # 손끝에서 출발하는 궤적 재계산
-    vis = (pname == DEFAULT_POSTURE)
-    start = len(fig2.data)
-    for tr in pitcher_mesh(theta, vis):
-        fig2.add_trace(tr)
-    for name, r in res_p.items():
-        fig2.add_trace(go.Scatter3d(
-            x=r["x"], y=r["y"], z=r["z"], mode="lines",
-            line=dict(width=6, color=r["color"]), name=name, visible=vis,
-            hovertemplate=f"<b>{name}</b><br>x=%{{x:.2f}} y=%{{y:.2f}} z=%{{z:.2f}}<extra></extra>"))
-        fig2.add_trace(go.Scatter3d(
-            x=[r["x"][-1]], y=[r["y"][-1]], z=[r["z"][-1]], mode="markers",
-            marker=dict(size=4, color=r["color"]),
-            showlegend=False, visible=vis, hoverinfo="skip"))
-    posture_index[pname] = (start, len(fig2.data) - start)
+# 궤적은 좌투 기준으로 자세별 1회만 계산하고, 우투는 x부호만 반전하여 재사용
+_res_cache = {pn: run_all_aimed(tuple(release_point(th))) for pn, th in POSTURES.items()}
+
+block_index = {}              # (손잡이, 자세) -> (시작 trace 인덱스, 개수)
+for hand_label, s in HANDS:
+    for pname, theta in POSTURES.items():
+        res_p = _res_cache[pname]
+        vis = (hand_label == DEFAULT_HAND and pname == DEFAULT_POSTURE)
+        start = len(fig2.data)
+        for tr in pitcher_mesh(theta, vis, x_sign=s):
+            fig2.add_trace(tr)
+        for name, r in res_p.items():
+            xs = [s * v for v in r["x"]]                 # 우투면 x 거울 반전
+            fig2.add_trace(go.Scatter3d(
+                x=xs, y=r["y"], z=r["z"], mode="lines",
+                line=dict(width=6, color=r["color"]), name=name, visible=vis,
+                hovertemplate=f"<b>{name}</b><br>x=%{{x:.2f}} y=%{{y:.2f}} z=%{{z:.2f}}<extra></extra>"))
+            fig2.add_trace(go.Scatter3d(
+                x=[xs[-1]], y=[r["y"][-1]], z=[r["z"][-1]], mode="markers",
+                marker=dict(size=4, color=r["color"]),
+                showlegend=False, visible=vis, hoverinfo="skip"))
+        block_index[(hand_label, pname)] = (start, len(fig2.data) - start)
 N_TOTAL = len(fig2.data)
 
 
-def posture_visible(pname):
-    """자세 버튼용 visible 배열: 야구장은 항상, 선택 자세 블록만 표시."""
+def make_visible(hand_label, pname):
+    """버튼용 visible 배열: 야구장은 항상, 선택한 (손잡이, 자세) 블록만 표시."""
     v = [False] * N_TOTAL
     for i in range(N_FIELD):
         v[i] = True
-    s, c = posture_index[pname]
+    s, c = block_index[(hand_label, pname)]
     for i in range(s, s + c):
         v[i] = True
     return v
+
+
 def _scene_args(v):
     """버튼 relayout용: 카메라 + 축 비율을 함께 적용."""
     a = {"scene.camera": v["camera"], "scene.aspectmode": v["aspectmode"]}
@@ -332,10 +346,8 @@ def _scene_args(v):
 
 
 _DEFAULT = VIEWS["포수 시점"]
-# 축 범위를 명시 고정 -> 자세/투수 추가와 무관하게 v4의 공간 비율을 유지
-_XR, _YR, _ZR = [-2.9, 2.9], [-4.7, 20.2], [0.0, 2.45]
 fig2.update_layout(
-    title="야구 구질 3D 궤적 (버튼으로 시점 전환, 우투수 기준)",
+    title="야구 구질 3D 궤적 (좌/우투수·자세·시점 전환)",
     scene=dict(xaxis=dict(title="x 좌우 [m]", range=_XR),
                yaxis=dict(title="y 투수→포수 [m]", range=_YR),
                zaxis=dict(title="z 상하 [m]", range=_ZR),
@@ -343,19 +355,31 @@ fig2.update_layout(
                aspectratio=_DEFAULT["aspectratio"],
                dragmode="turntable",                 # 드래그해도 화면이 눕지 않음(상하 고정)
                camera=_DEFAULT["camera"]),            # 기본을 포수 시점으로
-    legend=dict(x=0, y=1), autosize=True, margin=dict(l=0, r=0, t=70, b=0),
+    legend=dict(x=0, y=1), autosize=True, margin=dict(l=0, r=0, t=92, b=0),
+    annotations=[
+        dict(text="우투", x=0.255, y=1.105, xref="paper", yref="paper",
+             showarrow=False, font=dict(size=12)),
+        dict(text="좌투", x=0.255, y=1.175, xref="paper", yref="paper",
+             showarrow=False, font=dict(size=12)),
+    ],
     updatemenus=[
-        dict(   # 시점 전환 (카메라)
+        dict(   # 시점 전환 (카메라) — 자세/손잡이와 독립
             type="buttons", direction="right", showactive=True,
             x=0.5, y=1.02, xanchor="center", yanchor="bottom", pad=dict(t=2, b=2),
             buttons=[dict(label=name, method="relayout", args=[_scene_args(v)])
                      for name, v in VIEWS.items()]),
-        dict(   # 투수 자세(암 슬롯) 전환
+        dict(   # 우투수 자세 (암 슬롯)
             type="buttons", direction="right", showactive=True,
             x=0.5, y=1.09, xanchor="center", yanchor="bottom", pad=dict(t=2, b=2),
-            buttons=[dict(label=name, method="update",
-                          args=[{"visible": posture_visible(name)}])
-                     for name in POSTURES]),
+            buttons=[dict(label=pn, method="update",
+                          args=[{"visible": make_visible("우투수", pn)}])
+                     for pn in POSTURES]),
+        dict(   # 좌투수 자세 (암 슬롯)
+            type="buttons", direction="right", showactive=True,
+            x=0.5, y=1.16, xanchor="center", yanchor="bottom", pad=dict(t=2, b=2),
+            buttons=[dict(label=pn, method="update",
+                          args=[{"visible": make_visible("좌투수", pn)}])
+                     for pn in POSTURES]),
     ])
 fig2.write_html(
     _html_path,
