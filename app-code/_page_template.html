@@ -64,10 +64,12 @@ const PHYS = {m:0.145, r:0.0365, A:Math.PI*0.0365*0.0365, rho:1.225, g:9.81, cd:
 const MPH = 0.44704, RPMC = 2*Math.PI/60;
 const BASE_H = 1.75, STEP_H = 0.05, STEP_POS = 0.10;
 const MODE_SPREAD = "구질대로", MODE_CONVERGE = "한 점 도착";
+const TUBE_R = 0.012, BALL_R = 0.05;       // 궤적 튜브·끝점 공 반지름(시각용)
 const state = {hand:META.defHand, posture:META.defPosture, view:META.defView,
                mode:MODE_SPREAD,
                leftBat:false, rightBat:false, height:1.0, offY:0.0, offHome:0.0,
-               tx:0.0, tz:0.95, rpm:1.0, pitchOn:META.pitches.map(()=>true)};
+               tx:0.0, tz:0.95, rpm:1.0, pitchOn:META.pitches.map(()=>true),
+               strikeOn:META.pitches.map(()=>false)};
 
 const sub=(a,b)=>[a[0]-b[0],a[1]-b[1],a[2]-b[2]];
 const cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
@@ -113,8 +115,13 @@ function flyDir(rel,dir,speedMph,spinRpm,axis){
   return {pts:pts, arr:arr};
 }
 // 구질대로 모드: 영점(target)을 향해 직선 조준해 한 번 발사
-function integrate(rel,target,speedMph,spinRpm,axis){
-  return flyDir(rel,nrm(sub(target,rel)),speedMph,spinRpm,axis).pts;
+// 스트라이크 판정: 도착점(arr, y=FD 평면 교점)에서 스트존 사각형까지 거리 ≤ 공 반지름
+//   사각형 안이면 거리 0, 밖이면 가장 가까운 변까지 거리. (공 일부라도 존을 걸치면 스트라이크)
+function isStrike(arr){
+  let zx=META.zone.x, zz=META.zone.z;
+  let dx=Math.max(zx[0]-arr[0], 0, arr[0]-zx[1]);
+  let dz=Math.max(zz[0]-arr[2], 0, arr[2]-zz[1]);
+  return Math.hypot(dx,dz)<=PHYS.r;
 }
 // 한 점 도착 모드: 비행 중 휨을 보정해 도착(x,z)이 target에 맞도록 발사 방향을 역산(슈팅법)
 function solveDir(rel,target,speedMph,spinRpm,axis){
@@ -169,22 +176,29 @@ function computeAll(){
   let target=[sgn*state.tx, FD, state.tz];
   META.pitches.forEach((p,idx)=>{
     let spin=p.spin*state.rpm;
-    let pts=(state.mode===MODE_CONVERGE)
-      ? flyDir(rel,solveDir(rel,target,p.speed,spin,p.axis),p.speed,spin,p.axis).pts
-      : integrate(rel,target,p.speed,spin,p.axis);
+    let dir=(state.mode===MODE_CONVERGE)
+      ? solveDir(rel,target,p.speed,spin,p.axis)
+      : nrm(sub(target,rel));
+    let fl=flyDir(rel,dir,p.speed,spin,p.axis);
+    let pts=fl.pts;
+    state.strikeOn[idx]=isStrike(fl.arr);          // 판정은 미러 전 도착점(존은 좌우대칭)
     if(sgn<0) pts=pts.map(q=>[-q[0],q[1],q[2]]);
-    let tb=tube(pts,0.045,6);
+    let tb=tube(pts,TUBE_R,6);
     Plotly.restyle(GD,{x:[tb.x],y:[tb.y],z:[tb.z],i:[tb.i],j:[tb.j],k:[tb.k]},[META.trajIdx[idx]]);
-    let bl=ball(pts[pts.length-1],0.06);
+    let endPt=pts[pts.length-1];
+    let bl=ball(endPt,BALL_R);
     Plotly.restyle(GD,{x:[bl.x],y:[bl.y],z:[bl.z],i:[bl.i],j:[bl.j],k:[bl.k]},[META.endIdx[idx]]);
+    Plotly.restyle(GD,{x:[[endPt[0]]],y:[[endPt[1]]],z:[[endPt[2]]]},[META.strikeIdx[idx]]);
   });
+  refreshVisible();                                 // 스트라이크 표시 가시성 갱신
 }
 function currentVisible(){
   let vis=new Array(META.N_TOTAL).fill(true);
   for(let key in META.blocks){let b=META.blocks[key];for(let i=b[0];i<b[0]+b[1];i++)vis[i]=false;}
   let sel=META.blocks[state.hand+'|'+state.posture];
   for(let i=sel[0];i<sel[0]+sel[1];i++)vis[i]=true;
-  META.trajIdx.forEach((ti,idx)=>{vis[ti]=state.pitchOn[idx];vis[META.endIdx[idx]]=state.pitchOn[idx];});
+  META.trajIdx.forEach((ti,idx)=>{vis[ti]=state.pitchOn[idx];vis[META.endIdx[idx]]=state.pitchOn[idx];
+    vis[META.strikeIdx[idx]]=state.pitchOn[idx]&&state.strikeOn[idx];});
   vis[META.batLeft]=state.leftBat; vis[META.batRight]=state.rightBat;
   return vis;
 }

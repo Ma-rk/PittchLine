@@ -6,7 +6,7 @@ from pittch_line import FLIGHT_DISTANCE, PITCHES
 
 OUTPUT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "app-output")
 os.makedirs(OUTPUT_DIR, exist_ok=True)
-_html_path = os.path.join(OUTPUT_DIR, "pittch-line-v011-arrival-mode-toggle.html")
+_html_path = os.path.join(OUTPUT_DIR, "pittch-line-v012-strike-indicator.html")
 
 # ============================ plotly 인터랙티브 ============================
 import plotly.graph_objects as go
@@ -318,8 +318,8 @@ for hand_label, s in HANDS:
             fig2.add_trace(tr)
         block_index[f"{hand_label}|{pname}"] = [start, len(fig2.data) - start]
 
-# 궤적 튜브 + 끝점 공 placeholder (JS가 실시간 적분해 채움)
-_pitch_list, traj_idx, end_idx = [], [], []
+# 궤적 튜브 + 끝점 공 + 스트라이크 표시 placeholder (JS가 실시간 적분해 채움)
+_pitch_list, traj_idx, end_idx, strike_idx = [], [], [], []
 for name, p in PITCHES.items():
     _pitch_list.append(dict(name=name, speed=p["speed"], spin=p["spin"],
                             axis=list(p["axis"]), color=p["color"]))
@@ -331,6 +331,11 @@ for name, p in PITCHES.items():
     fig2.add_trace(go.Mesh3d(x=[], y=[], z=[], i=[], j=[], k=[], color=p["color"],
         flatshading=False, lighting=dict(ambient=0.55, diffuse=0.75, specular=0.3, roughness=0.4),
         visible=True, showlegend=False, hoverinfo="skip"))
+    # 스트라이크 표시: 도착점(존 평면 교점)에 구질 색 고리 마커. 스트라이크일 때만 JS가 표시.
+    strike_idx.append(len(fig2.data))
+    fig2.add_trace(go.Scatter3d(x=[], y=[], z=[], mode="markers",
+        marker=dict(size=15, symbol="circle-open", color=p["color"], line=dict(width=3)),
+        visible=False, showlegend=False, hoverinfo="skip"))
 
 # 타자
 bat_left = len(fig2.data); _m, _bl = batter_mesh(+1, False); fig2.add_trace(_m)
@@ -366,7 +371,8 @@ _meta = dict(N_FIELD=N_FIELD, N_TOTAL=N_TOTAL, blocks=block_index,
     hands=[h for h, _ in HANDS], postures=list(POSTURES.keys()),
     views={n: _scene_args(v) for n, v in VIEWS.items()},
     pitches=_pitch_list, release={pn: list(release_point(th)) for pn, th in POSTURES.items()},
-    trajIdx=traj_idx, endIdx=end_idx, FD=FLIGHT_DISTANCE,
+    trajIdx=traj_idx, endIdx=end_idx, strikeIdx=strike_idx, FD=FLIGHT_DISTANCE,
+    zone=dict(x=[-0.216, 0.216], z=[0.46, 1.06]),   # 스트존 사각형(field_traces sx/sz와 동일)
     batLeft=bat_left, batRight=bat_right, baseLeft=_bl, baseRight=_br,
     defHand=DEFAULT_HAND, defPosture=DEFAULT_POSTURE, defView="포수 시점")
 
