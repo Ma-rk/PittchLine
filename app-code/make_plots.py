@@ -54,7 +54,7 @@ ax3.legend(fontsize=7)
 plt.tight_layout()
 OUTPUT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "app-output")
 os.makedirs(OUTPUT_DIR, exist_ok=True)
-_html_path = os.path.join(OUTPUT_DIR, "pittch-line-v009-custom-controls-batter.html")
+_html_path = os.path.join(OUTPUT_DIR, "pittch-line-v009-2-batter-stance-tuning.html")
 _png_path = os.path.join(OUTPUT_DIR, "pittch-line.png")
 plt.savefig(_png_path, dpi=130, facecolor="white")
 print(f"saved {_png_path}")
@@ -301,16 +301,18 @@ _UNI, _RED, _BAT, _SKIN = "#f2f2f2", "#c4172c", "#9c6b3f", "#e9c9a8"
 
 
 def _batter_parts():
-    """좌타 기준 로컬 부위 목록: (p0, p1, r0, r1, sides, color)."""
-    sh_l = np.array([-0.19, 0.0, 1.36]); sh_r = np.array([0.19, 0.0, 1.36])
-    neck = np.array([0.0, 0.0, 1.42]); head = np.array([0.02, 0.0, 1.60])
-    pelvis = np.array([0.0, 0.0, 0.92])
-    hip_l = np.array([-0.12, 0.0, 0.88]); hip_r = np.array([0.12, 0.0, 0.88])
-    hand = np.array([-0.18, 0.02, 1.06])             # 모은 양손(그립)
-    el_l = np.array([-0.32, 0.0, 1.16]); el_r = np.array([0.0, 0.05, 1.10])
-    bat_end = np.array([-1.20, 0.03, 1.14])          # 배트 끝 (직각 = -x)
-    knee_l = np.array([-0.20, 0.05, 0.50]); foot_l = np.array([-0.28, 0.06, 0.0])
-    knee_r = np.array([0.24, 0.05, 0.50]); foot_r = np.array([0.34, 0.06, 0.0])
+    """좌타 기준 로컬 부위 목록: (p0, p1, r0, r1, sides, color).
+    역동적 스윙 자세 — 다리는 넓게 벌려 앞다리를 뻗어 디디고 뒷다리는 차며,
+    몸통은 숙이고 회전. 팔·배트는 직각(투구 라인 수직)을 유지."""
+    sh_l = np.array([-0.22, 0.03, 1.32]); sh_r = np.array([0.14, -0.02, 1.36])  # 어깨 회전
+    neck = np.array([-0.06, 0.04, 1.36]); head = np.array([-0.10, 0.05, 1.54])  # 숙임+기울임
+    pelvis = np.array([0.0, 0.0, 0.86])
+    hip_l = np.array([-0.10, 0.0, 0.84]); hip_r = np.array([0.10, 0.0, 0.86])
+    hand = np.array([-0.18, 0.02, 1.06])             # 모은 양손(그립) — 유지
+    el_l = np.array([-0.32, 0.0, 1.16]); el_r = np.array([0.0, 0.05, 1.10])     # 유지
+    bat_end = np.array([-1.20, 0.03, 1.14])          # 배트 끝 (직각 = -x) — 유지
+    knee_l = np.array([-0.32, 0.0, 0.44]); foot_l = np.array([-0.54, 0.04, 0.0])  # 앞다리(뻗어 디딤)
+    knee_r = np.array([0.36, 0.10, 0.52]); foot_r = np.array([0.56, 0.18, 0.12])  # 뒷다리(굽혀 차기)
     P = []
     def seg(a, b, r0, r1, c, s=5): P.append((a, b, r0, r1, s, c))
     seg(pelvis, neck, 0.15, 0.13, _UNI, 6)                          # 몸통
@@ -321,7 +323,7 @@ def _batter_parts():
     seg(hip_l, hip_r, 0.09, 0.09, _UNI, 5)                          # 골반
     seg(sh_l, el_l, 0.05, 0.045, _UNI, 5); seg(el_l, hand, 0.045, 0.038, _SKIN, 5)
     seg(sh_r, el_r, 0.05, 0.045, _UNI, 5); seg(el_r, hand, 0.045, 0.038, _SKIN, 5)
-    seg(hand, bat_end, 0.028, 0.022, _BAT, 6)                       # 배트
+    seg(hand, bat_end, 0.028, 0.022, _BAT, 6)                       # 배트(직각)
     seg(hip_l, knee_l, 0.08, 0.065, _UNI, 5); seg(knee_l, foot_l, 0.06, 0.045, _UNI, 5)
     seg(hip_r, knee_r, 0.08, 0.065, _UNI, 5); seg(knee_r, foot_r, 0.06, 0.045, _UNI, 5)
     return P
@@ -484,7 +486,7 @@ const META = {meta};
 const GD = document.getElementById('plot');
 const state = {{hand: META.defHand, posture: META.defPosture, view: META.defView,
                 leftBat:false, rightBat:false, height:1.0, offY:0.0, offHome:0.0}};
-const BASE_H = 1.75, STEP = 0.05;
+const BASE_H = 1.75, STEP_H = 0.05, STEP_POS = 0.10;
 
 function seg(container, items, current, onPick){{
   const c = document.getElementById(container); c.innerHTML='';
@@ -532,12 +534,12 @@ document.getElementById('bat-left').onchange=e=>{{state.leftBat=e.target.checked
 document.getElementById('bat-right').onchange=e=>{{state.rightBat=e.target.checked; refreshVisible();}};
 
 function updH(){{ document.getElementById('h-val').textContent=Math.round(BASE_H*state.height*100)+'cm'; }}
-document.getElementById('h-up').onclick=()=>{{ if(BASE_H*state.height<2.10){{state.height+=STEP/BASE_H; updH(); refreshBatters();}} }};
-document.getElementById('h-dn').onclick=()=>{{ if(BASE_H*state.height>1.50){{state.height-=STEP/BASE_H; updH(); refreshBatters();}} }};
-document.getElementById('p-pit').onclick=()=>{{ if(state.offY>-1.2){{state.offY-=STEP; refreshBatters();}} }};
-document.getElementById('p-cat').onclick=()=>{{ if(state.offY<1.2){{state.offY+=STEP; refreshBatters();}} }};
-document.getElementById('p-near').onclick=()=>{{ if(state.offHome<0.55){{state.offHome+=STEP; refreshBatters();}} }};
-document.getElementById('p-far').onclick=()=>{{ if(state.offHome>-0.35){{state.offHome-=STEP; refreshBatters();}} }};
+document.getElementById('h-up').onclick=()=>{{ if(BASE_H*state.height<2.10){{state.height+=STEP_H/BASE_H; updH(); refreshBatters();}} }};
+document.getElementById('h-dn').onclick=()=>{{ if(BASE_H*state.height>1.50){{state.height-=STEP_H/BASE_H; updH(); refreshBatters();}} }};
+document.getElementById('p-pit').onclick=()=>{{ if(state.offY>-1.6){{state.offY-=STEP_POS; refreshBatters();}} }};
+document.getElementById('p-cat').onclick=()=>{{ if(state.offY<1.6){{state.offY+=STEP_POS; refreshBatters();}} }};
+document.getElementById('p-near').onclick=()=>{{ if(state.offHome<0.55){{state.offHome+=STEP_POS; refreshBatters();}} }};
+document.getElementById('p-far').onclick=()=>{{ if(state.offHome>-1.05){{state.offHome-=STEP_POS; refreshBatters();}} }};
 updH();
 </script></body></html>"""
 
