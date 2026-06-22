@@ -6,7 +6,7 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 from mpl_toolkits.mplot3d import Axes3D  # noqa
-from pittch_line import run_all, run_all_aimed, FLIGHT_DISTANCE
+from pittch_line import run_all, run_all_aimed, FLIGHT_DISTANCE, PITCHES
 
 res = run_all()
 
@@ -54,7 +54,7 @@ ax3.legend(fontsize=7)
 plt.tight_layout()
 OUTPUT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "app-output")
 os.makedirs(OUTPUT_DIR, exist_ok=True)
-_html_path = os.path.join(OUTPUT_DIR, "pittch-line-v009-2-batter-stance-tuning.html")
+_html_path = os.path.join(OUTPUT_DIR, "pittch-line-v010-realtime-aim-rpm.html")
 _png_path = os.path.join(OUTPUT_DIR, "pittch-line.png")
 plt.savefig(_png_path, dpi=130, facecolor="white")
 print(f"saved {_png_path}")
@@ -352,9 +352,7 @@ def batter_mesh(side, visible):
     return mesh, [X, Y, Z]
     return mesh, [X, Y, Z]
 
-
-# 좌투수(원본)와 우투수(x축 거울 반전)를 모두 미리 그려두고 visible로 토글.
-HANDS = [("좌투수", +1), ("우투수", -1)]   # +1=원본, -1=x미러
+HANDS = [("좌투수", +1), ("우투수", -1)]
 DEFAULT_HAND = "좌투수"
 
 fig2 = go.Figure()
@@ -363,38 +361,41 @@ for tr in _field:
     fig2.add_trace(tr)
 N_FIELD = len(_field)
 
-# 궤적은 좌투 기준으로 자세별 1회만 계산하고, 우투는 x부호만 반전하여 재사용
-_res_cache = {pn: run_all_aimed(tuple(release_point(th))) for pn, th in POSTURES.items()}
-
-block_index = {}              # "손잡이|자세" -> [시작 trace 인덱스, 개수]
+# 투수: 손×자세 블록 (메시 + 공 마커). visible 토글
+block_index = {}
 for hand_label, s in HANDS:
     for pname, theta in POSTURES.items():
-        res_p = _res_cache[pname]
         start = len(fig2.data)
         for tr in pitcher_mesh(theta, False, x_sign=s):
             fig2.add_trace(tr)
-        for name, r in res_p.items():
-            xs = [s * v for v in r["x"]]                 # 우투면 x 거울 반전
-            fig2.add_trace(go.Scatter3d(
-                x=xs, y=r["y"], z=r["z"], mode="lines",
-                line=dict(width=6, color=r["color"]), name=name, visible=False,
-                hovertemplate=f"<b>{name}</b><br>x=%{{x:.2f}} y=%{{y:.2f}} z=%{{z:.2f}}<extra></extra>"))
-            fig2.add_trace(go.Scatter3d(
-                x=[xs[-1]], y=[r["y"][-1]], z=[r["z"][-1]], mode="markers",
-                marker=dict(size=4, color=r["color"]),
-                showlegend=False, visible=False, hoverinfo="skip"))
         block_index[f"{hand_label}|{pname}"] = [start, len(fig2.data) - start]
 
-# 타자(좌타/우타) — 기본 숨김. JS가 on/off + 키·위치 변환
-_bat_left_idx = len(fig2.data)
-_m, _bl = batter_mesh(+1, False); fig2.add_trace(_m)
-_bat_right_idx = len(fig2.data)
-_m, _br = batter_mesh(-1, False); fig2.add_trace(_m)
+# 궤적 튜브 + 끝점 공 placeholder (JS가 실시간 적분해 채움)
+_pitch_list, traj_idx, end_idx = [], [], []
+for name, p in PITCHES.items():
+    _pitch_list.append(dict(name=name, speed=p["speed"], spin=p["spin"],
+                            axis=list(p["axis"]), color=p["color"]))
+    traj_idx.append(len(fig2.data))
+    fig2.add_trace(go.Mesh3d(x=[], y=[], z=[], i=[], j=[], k=[], color=p["color"],
+        flatshading=False, lighting=dict(ambient=0.5, diffuse=0.8, specular=0.3, roughness=0.4),
+        visible=True, showlegend=False, hoverinfo="skip", name=name))
+    end_idx.append(len(fig2.data))
+    fig2.add_trace(go.Mesh3d(x=[], y=[], z=[], i=[], j=[], k=[], color=p["color"],
+        flatshading=True, visible=True, showlegend=False, hoverinfo="skip"))
+
+# 범례용 dummy (구질 색·이름)
+for name, p in PITCHES.items():
+    fig2.add_trace(go.Scatter3d(x=[None], y=[None], z=[None], mode="lines",
+        line=dict(color=p["color"], width=6), name=name,
+        showlegend=True, visible=True, hoverinfo="skip"))
+
+# 타자
+bat_left = len(fig2.data); _m, _bl = batter_mesh(+1, False); fig2.add_trace(_m)
+bat_right = len(fig2.data); _m, _br = batter_mesh(-1, False); fig2.add_trace(_m)
 N_TOTAL = len(fig2.data)
 
-# 기본 보이는 조합(좌투수·스리쿼터)만 켜 둔다
-_def_blk = block_index[f"{DEFAULT_HAND}|{DEFAULT_POSTURE}"]
-for i in range(_def_blk[0], _def_blk[0] + _def_blk[1]):
+_def = block_index[f"{DEFAULT_HAND}|{DEFAULT_POSTURE}"]
+for i in range(_def[0], _def[0] + _def[1]):
     fig2.data[i].visible = True
 
 
@@ -406,145 +407,31 @@ def _scene_args(v):
 
 
 _DEFAULT = VIEWS["포수 시점"]
-fig2.update_layout(
-    scene=dict(xaxis=dict(title="x 좌우 [m]", range=_XR),
-               yaxis=dict(title="y 투수→포수 [m]", range=_YR),
-               zaxis=dict(title="z 상하 [m]", range=_ZR),
-               aspectmode=_DEFAULT["aspectmode"], aspectratio=_DEFAULT["aspectratio"],
-               dragmode="turntable", camera=_DEFAULT["camera"]),
+fig2.update_layout(scene=dict(
+    xaxis=dict(title="x 좌우 [m]", range=_XR),
+    yaxis=dict(title="y 투수→포수 [m]", range=_YR),
+    zaxis=dict(title="z 상하 [m]", range=_ZR),
+    aspectmode=_DEFAULT["aspectmode"], aspectratio=_DEFAULT["aspectratio"],
+    dragmode="turntable", camera=_DEFAULT["camera"]),
     legend=dict(x=0, y=1, bgcolor="rgba(255,255,255,0.6)"),
     margin=dict(l=0, r=0, t=0, b=0), autosize=True)
 
-# --- 커스텀 페이지 조립: 상단 컨트롤 패널 + 투구공간(plotly + 테두리) ---
 import json
 _plot_div = fig2.to_html(include_plotlyjs="cdn", full_html=False, div_id="plot",
-                         default_width="100%", default_height="100%",
-                         config={"responsive": True})
+                         default_width="100%", default_height="100%", config={"responsive": True})
+_meta = dict(N_FIELD=N_FIELD, N_TOTAL=N_TOTAL, blocks=block_index,
+    hands=[h for h, _ in HANDS], postures=list(POSTURES.keys()),
+    views={n: _scene_args(v) for n, v in VIEWS.items()},
+    pitches=_pitch_list, release={pn: list(release_point(th)) for pn, th in POSTURES.items()},
+    trajIdx=traj_idx, endIdx=end_idx, FD=FLIGHT_DISTANCE,
+    batLeft=bat_left, batRight=bat_right, baseLeft=_bl, baseRight=_br,
+    defHand=DEFAULT_HAND, defPosture=DEFAULT_POSTURE, defView="포수 시점")
 
-_meta = dict(
-    N_FIELD=N_FIELD, N_TOTAL=N_TOTAL,
-    blocks=block_index,
-    hands=[h for h, _ in HANDS],
-    postures=list(POSTURES.keys()),
-    views={name: _scene_args(v) for name, v in VIEWS.items()},
-    batLeft=_bat_left_idx, batRight=_bat_right_idx,
-    baseLeft=_bl, baseRight=_br,
-    defHand=DEFAULT_HAND, defPosture=DEFAULT_POSTURE, defView="포수 시점",
-)
-
-_PAGE = """<!DOCTYPE html><html><head><meta charset="utf-8">
-<style>
-  html,body{{margin:0;padding:0;height:100%;font-family:'Segoe UI',-apple-system,sans-serif;background:#fafafa;}}
-  #app-code{{display:flex;flex-direction:column;height:100vh;box-sizing:border-box;}}
-  #panel{{flex:0 0 auto;padding:10px 14px;background:#fff;border-bottom:1px solid #e3e3e6;
-          display:flex;flex-wrap:wrap;gap:18px;align-items:center;}}
-  .grp{{display:flex;align-items:center;gap:8px;}}
-  .grp>.lbl{{font-size:12px;color:#666;font-weight:600;white-space:nowrap;}}
-  .seg{{display:inline-flex;border:1px solid #c9ccd1;border-radius:8px;overflow:hidden;}}
-  .seg input{{display:none;}}
-  .seg label{{padding:6px 12px;font-size:13px;cursor:pointer;background:#fff;color:#333;
-              border-right:1px solid #e3e3e6;user-select:none;}}
-  .seg label:last-of-type{{border-right:none;}}
-  .seg input:checked+label{{background:#2f6df0;color:#fff;}}
-  .chk{{display:inline-flex;align-items:center;gap:5px;font-size:13px;cursor:pointer;}}
-  .step{{display:inline-flex;align-items:center;gap:4px;}}
-  .step button{{width:28px;height:28px;border:1px solid #c9ccd1;background:#fff;border-radius:6px;
-                cursor:pointer;font-size:15px;line-height:1;}}
-  .step button:hover{{background:#eef2ff;}}
-  .pad{{display:grid;grid-template-columns:repeat(3,26px);grid-template-rows:repeat(3,26px);gap:2px;}}
-  .pad button{{border:1px solid #c9ccd1;background:#fff;border-radius:5px;cursor:pointer;font-size:13px;}}
-  .pad button:hover{{background:#eef2ff;}}
-  .pad .sp{{border:none;background:transparent;cursor:default;}}
-  #space{{flex:1 1 auto;margin:10px;border:2px solid #c9ccd1;border-radius:10px;
-          background:#fff;overflow:hidden;position:relative;}}
-  #plot{{width:100%;height:100%;}}
-</style></head><body>
-<div id="app-code">
-  <div id="panel">
-    <div class="grp"><span class="lbl">시점</span><span class="seg" id="seg-view"></span></div>
-    <div class="grp"><span class="lbl">투수</span><span class="seg" id="seg-hand"></span></div>
-    <div class="grp"><span class="lbl">자세</span><span class="seg" id="seg-pos"></span></div>
-    <div class="grp"><span class="lbl">타자</span>
-      <label class="chk"><input type="checkbox" id="bat-left">좌타</label>
-      <label class="chk"><input type="checkbox" id="bat-right">우타</label>
-    </div>
-    <div class="grp"><span class="lbl">타자 키</span>
-      <span class="step"><button id="h-dn">−</button><span id="h-val" style="font-size:12px;width:48px;text-align:center;">175cm</span><button id="h-up">+</button></span>
-    </div>
-    <div class="grp"><span class="lbl">타자 위치</span>
-      <div class="pad">
-        <button class="sp"></button><button id="p-pit" title="투수 방향">▲</button><button class="sp"></button>
-        <button id="p-near" title="홈에 가까이">◀</button><button class="sp"></button><button id="p-far" title="홈에서 멀리">▶</button>
-        <button class="sp"></button><button id="p-cat" title="포수 방향">▼</button><button class="sp"></button>
-      </div>
-    </div>
-  </div>
-  <div id="space">{plot_div}</div>
-</div>
-<script>
-const META = {meta};
-const GD = document.getElementById('plot');
-const state = {{hand: META.defHand, posture: META.defPosture, view: META.defView,
-                leftBat:false, rightBat:false, height:1.0, offY:0.0, offHome:0.0}};
-const BASE_H = 1.75, STEP_H = 0.05, STEP_POS = 0.10;
-
-function seg(container, items, current, onPick){{
-  const c = document.getElementById(container); c.innerHTML='';
-  items.forEach((it,idx)=>{{
-    const id = container+'-'+idx;
-    const inp = document.createElement('input'); inp.type='radio'; inp.name=container; inp.id=id;
-    if(it===current) inp.checked=true;
-    const lab = document.createElement('label'); lab.htmlFor=id; lab.textContent=it;
-    inp.onchange=()=>onPick(it);
-    c.appendChild(inp); c.appendChild(lab);
-  }});
-}}
-
-function currentVisible(){{
-  const vis = new Array(META.N_TOTAL).fill(false);
-  for(let i=0;i<META.N_FIELD;i++) vis[i]=true;
-  const blk = META.blocks[state.hand+'|'+state.posture];
-  for(let i=blk[0];i<blk[0]+blk[1];i++) vis[i]=true;
-  if(state.leftBat) vis[META.batLeft]=true;
-  if(state.rightBat) vis[META.batRight]=true;
-  return vis;
-}}
-function refreshVisible(){{
-  const idx=[...Array(META.N_TOTAL).keys()];
-  Plotly.restyle(GD, {{visible: currentVisible()}}, idx);
-}}
-function transform(side, base){{
-  const k=state.height, oy=state.offY, oh=state.offHome, n=base[0].length;
-  const X=new Array(n),Y=new Array(n),Z=new Array(n);
-  for(let i=0;i<n;i++){{ X[i]=base[0][i]+(-side)*oh; Y[i]=base[1][i]+oy; Z[i]=base[2][i]*k; }}
-  return [X,Y,Z];
-}}
-function refreshBatters(){{
-  const l=transform(+1,META.baseLeft), r=transform(-1,META.baseRight);
-  Plotly.restyle(GD, {{x:[l[0]],y:[l[1]],z:[l[2]]}}, [META.batLeft]);
-  Plotly.restyle(GD, {{x:[r[0]],y:[r[1]],z:[r[2]]}}, [META.batRight]);
-}}
-function setView(name){{ state.view=name; Plotly.relayout(GD, META.views[name]); }}
-
-seg('seg-view', Object.keys(META.views), state.view, setView);
-seg('seg-hand', META.hands, state.hand, v=>{{state.hand=v; refreshVisible();}});
-seg('seg-pos', META.postures, state.posture, v=>{{state.posture=v; refreshVisible();}});
-
-document.getElementById('bat-left').onchange=e=>{{state.leftBat=e.target.checked; refreshVisible();}};
-document.getElementById('bat-right').onchange=e=>{{state.rightBat=e.target.checked; refreshVisible();}};
-
-function updH(){{ document.getElementById('h-val').textContent=Math.round(BASE_H*state.height*100)+'cm'; }}
-document.getElementById('h-up').onclick=()=>{{ if(BASE_H*state.height<2.10){{state.height+=STEP_H/BASE_H; updH(); refreshBatters();}} }};
-document.getElementById('h-dn').onclick=()=>{{ if(BASE_H*state.height>1.50){{state.height-=STEP_H/BASE_H; updH(); refreshBatters();}} }};
-document.getElementById('p-pit').onclick=()=>{{ if(state.offY>-1.6){{state.offY-=STEP_POS; refreshBatters();}} }};
-document.getElementById('p-cat').onclick=()=>{{ if(state.offY<1.6){{state.offY+=STEP_POS; refreshBatters();}} }};
-document.getElementById('p-near').onclick=()=>{{ if(state.offHome<0.55){{state.offHome+=STEP_POS; refreshBatters();}} }};
-document.getElementById('p-far').onclick=()=>{{ if(state.offHome>-1.05){{state.offHome-=STEP_POS; refreshBatters();}} }};
-updH();
-</script></body></html>"""
-
+with open("_page_template.html", encoding="utf-8") as f:
+    _PAGE = f.read()
+html = _PAGE.replace("__META__", json.dumps(_meta, ensure_ascii=False)).replace("__PLOT__", _plot_div)
 with open(_html_path, "w", encoding="utf-8") as f:
-    f.write(_PAGE.format(plot_div=_plot_div, meta=json.dumps(_meta, ensure_ascii=False)))
+    f.write(html)
 print(f"saved {_html_path}")
 _index_path = os.path.join(OUTPUT_DIR, "index.html")
 shutil.copyfile(_html_path, _index_path)
