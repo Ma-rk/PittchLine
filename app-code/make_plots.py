@@ -54,7 +54,7 @@ ax3.legend(fontsize=7)
 plt.tight_layout()
 OUTPUT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "app-output")
 os.makedirs(OUTPUT_DIR, exist_ok=True)
-_html_path = os.path.join(OUTPUT_DIR, "pittch-line-v006-lowpoly-pitcher.html")
+_html_path = os.path.join(OUTPUT_DIR, "pittch-line-v007-chrome-dynamic-pose.html")
 _png_path = os.path.join(OUTPUT_DIR, "pittch-line.png")
 plt.savefig(_png_path, dpi=130, facecolor="white")
 print(f"saved {_png_path}")
@@ -77,16 +77,13 @@ import plotly.graph_objects as go
 _UP_Z = dict(x=0, y=0, z=1)
 _CENTER = dict(x=0, y=0, z=0)
 
-# 각 시점: camera + 축 비율.
-#  - 포수/투수 뒤: 정면 뷰가 부감으로 뭉개지지 않도록 aspectmode='manual'로 y축을 압축
-#    (실제 거리 비율은 왜곡되지만 좌우 break·상하 drop이 정면에서 보임)
-#  - 측면/위에서: 실제 비율(aspectmode='data') 유지
-_ASPECT_FRONT = dict(x=1.0, y=2.2, z=1.0)
+# 각 시점: 카메라 위치. 비율은 모두 실제 물리 비율(aspectmode='data')로 통일
+#  -> manual 압축이 마운드를 타원으로 왜곡하던 문제 제거
 VIEWS = {
     "포수 시점":    dict(camera=dict(eye=dict(x=0.0, y=1.9, z=0.25), up=_UP_Z, center=_CENTER),
-                     aspectmode="manual", aspectratio=_ASPECT_FRONT),
+                     aspectmode="data", aspectratio=None),
     "투수 뒤 시점": dict(camera=dict(eye=dict(x=0.0, y=-1.9, z=0.25), up=_UP_Z, center=_CENTER),
-                     aspectmode="manual", aspectratio=_ASPECT_FRONT),
+                     aspectmode="data", aspectratio=None),
     "1루 측면":    dict(camera=dict(eye=dict(x=2.4, y=0.0, z=0.30), up=_UP_Z, center=_CENTER),
                      aspectmode="data", aspectratio=None),
     "위에서":      dict(camera=dict(eye=dict(x=0.0, y=0.0, z=2.6), up=dict(x=0, y=1, z=0), center=_CENTER),
@@ -199,25 +196,26 @@ def release_point(theta):
 
 
 def _joints(theta):
-    """자세별 관절 좌표. 투구팔만 theta에 따라 회전, 나머지는 고정."""
+    """역동적 릴리스 순간 관절 좌표. 투구팔(손끝)만 theta 의존, 그 외 자세는 고정.
+    상체를 홈쪽으로 숙이고 다리를 크게 벌린 투구 순간 포즈."""
     rel = release_point(theta)
-    sh_t = SH_THROW                                   # 투구 어깨
+    sh_t = SH_THROW                                   # 투구 어깨(높음 -> 어깨 기울기)
     return dict(
         rel=rel, sh_t=sh_t,
-        sh_g=np.array([0.34, 0.02, 1.44]),            # 글러브 어깨
-        neck=np.array([0.12, 0.00, 1.58]),
-        head=np.array([0.13, -0.02, 1.80]),           # 머리 중심
-        pelvis=np.array([0.10, 0.06, 1.02]),
-        hip_t=np.array([0.01, 0.06, 0.99]),
-        hip_g=np.array([0.21, 0.06, 0.99]),
-        elbow_t=sh_t + 0.5 * (rel - sh_t) + np.array([0.0, 0.07, 0.0]),
+        sh_g=np.array([0.30, 0.06, 1.34]),            # 글러브 어깨(낮음)
+        neck=np.array([0.06, 0.10, 1.52]),            # 목(홈쪽 앞으로)
+        head=np.array([0.04, 0.21, 1.72]),            # 머리(홈쪽으로 숙임)
+        pelvis=np.array([0.08, -0.05, 1.00]),
+        hip_t=np.array([-0.02, -0.05, 0.97]),         # 축발쪽 골반
+        hip_g=np.array([0.18, -0.02, 0.99]),
+        elbow_t=sh_t + 0.5 * (rel - sh_t) + np.array([0.0, 0.05, 0.0]),
         hand_t=rel,
-        elbow_g=np.array([0.46, 0.26, 1.30]),
-        hand_g=np.array([0.40, 0.44, 1.20]),
-        knee_f=np.array([0.16, 0.42, 0.56]),          # 앞다리(홈쪽 착지)
-        foot_f=np.array([0.18, 0.72, 0.05]),
-        knee_b=np.array([-0.08, -0.30, 0.54]),        # 뒷다리(마운드 디딤)
-        foot_b=np.array([-0.14, -0.66, 0.26]),
+        elbow_g=np.array([0.34, 0.30, 1.24]),         # 글러브 팔꿈치(가슴 앞)
+        hand_g=np.array([0.16, 0.34, 1.02]),          # 글러브(몸 앞으로 당김)
+        knee_f=np.array([0.22, 0.52, 0.52]),          # 앞다리 무릎(굽힘)
+        foot_f=np.array([0.26, 0.88, 0.02]),          # 앞발(홈쪽 멀리 착지)
+        knee_b=np.array([-0.16, -0.12, 0.66]),        # 뒷다리(거의 폄)
+        foot_b=np.array([-0.24, -0.52, 0.40]),        # 뒷발(발끝, 들림 — 마운드 푸시)
     )
 
 
@@ -275,9 +273,9 @@ def pitcher_mesh(theta, visible):
     mesh = go.Mesh3d(
         x=[p[0] for p in V], y=[p[1] for p in V], z=[p[2] for p in V],
         i=[f[0] for f in F], j=[f[1] for f in F], k=[f[2] for f in F],
-        color="#c8a13a", flatshading=True,
-        lighting=dict(ambient=0.42, diffuse=0.65, specular=1.0,
-                      roughness=0.22, fresnel=0.5),
+        color="#cdd2d8", flatshading=True,                       # 크롬 실버
+        lighting=dict(ambient=0.30, diffuse=0.55, specular=1.0,
+                      roughness=0.08, fresnel=0.9),               # 강한 금속 반사
         lightposition=dict(x=120, y=-200, z=320),
         visible=visible, showlegend=False, hoverinfo="skip", name="pitcher")
     ball = go.Scatter3d(
