@@ -54,7 +54,7 @@ ax3.legend(fontsize=7)
 plt.tight_layout()
 OUTPUT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "app-output")
 os.makedirs(OUTPUT_DIR, exist_ok=True)
-_html_path = os.path.join(OUTPUT_DIR, "pittch-line-v005-pitcher-3d-armslots.html")
+_html_path = os.path.join(OUTPUT_DIR, "pittch-line-v006-lowpoly-pitcher.html")
 _png_path = os.path.join(OUTPUT_DIR, "pittch-line.png")
 plt.savefig(_png_path, dpi=130, facecolor="white")
 print(f"saved {_png_path}")
@@ -198,49 +198,94 @@ def release_point(theta):
     return SH_THROW + ARM_LEN * np.array([-np.cos(th), 0.0, np.sin(th)])
 
 
-def pitcher_visual(theta, rel, visible):
-    """릴리스 순간 정지 자세의 투수를 단순 골격(stick figure)으로 표현.
-    손끝은 정확히 rel(릴리스 포인트)에 위치한다."""
-    sh_t = SH_THROW
-    sh_g = np.array([0.32, 0.02, 1.44])               # 글러브팔 어깨
-    neck = np.array([0.10, 0.00, 1.56])
-    head = np.array([0.12, -0.02, 1.74])
-    hip = np.array([0.10, 0.10, 0.95])
-    elbow_t = sh_t + 0.5 * (rel - sh_t) + np.array([0.0, 0.06, 0.0])  # 투구팔 팔꿈치
-    elbow_g = sh_g + np.array([0.10, 0.22, -0.18])    # 글러브팔
-    hand_g = np.array([0.34, 0.40, 1.28])
-    knee_f = np.array([0.12, 0.40, 0.55])             # 앞다리(홈쪽 착지)
-    foot_f = np.array([0.14, 0.68, 0.06])
-    knee_b = np.array([-0.04, -0.28, 0.55])           # 뒷다리(마운드 쪽)
-    foot_b = np.array([-0.10, -0.62, 0.28])
+def _joints(theta):
+    """자세별 관절 좌표. 투구팔만 theta에 따라 회전, 나머지는 고정."""
+    rel = release_point(theta)
+    sh_t = SH_THROW                                   # 투구 어깨
+    return dict(
+        rel=rel, sh_t=sh_t,
+        sh_g=np.array([0.34, 0.02, 1.44]),            # 글러브 어깨
+        neck=np.array([0.12, 0.00, 1.58]),
+        head=np.array([0.13, -0.02, 1.80]),           # 머리 중심
+        pelvis=np.array([0.10, 0.06, 1.02]),
+        hip_t=np.array([0.01, 0.06, 0.99]),
+        hip_g=np.array([0.21, 0.06, 0.99]),
+        elbow_t=sh_t + 0.5 * (rel - sh_t) + np.array([0.0, 0.07, 0.0]),
+        hand_t=rel,
+        elbow_g=np.array([0.46, 0.26, 1.30]),
+        hand_g=np.array([0.40, 0.44, 1.20]),
+        knee_f=np.array([0.16, 0.42, 0.56]),          # 앞다리(홈쪽 착지)
+        foot_f=np.array([0.18, 0.72, 0.05]),
+        knee_b=np.array([-0.08, -0.30, 0.54]),        # 뒷다리(마운드 디딤)
+        foot_b=np.array([-0.14, -0.66, 0.26]),
+    )
 
-    segs = [
-        [hip, neck], [neck, head],                    # 척추~머리
-        [sh_t, neck, sh_g],                           # 어깨선
-        [sh_t, elbow_t, rel],                         # 투구팔 -> 손끝(릴리스)
-        [sh_g, elbow_g, hand_g],                      # 글러브팔
-        [hip, knee_f, foot_f], [hip, knee_b, foot_b], # 다리
-    ]
-    xs, ys, zs = [], [], []
-    for seg in segs:
-        for p in seg:
-            xs.append(p[0]); ys.append(p[1]); zs.append(p[2])
-        xs.append(None); ys.append(None); zs.append(None)
 
-    skel = go.Scatter3d(x=xs, y=ys, z=zs, mode="lines",
-                        line=dict(color="#1f3b8c", width=8),
-                        visible=visible, showlegend=False, hoverinfo="skip")
-    head_tr = go.Scatter3d(x=[head[0]], y=[head[1]], z=[head[2]], mode="markers",
-                          marker=dict(size=13, color="#f0c8a0"),
-                          visible=visible, showlegend=False, hoverinfo="skip")
-    glove_tr = go.Scatter3d(x=[hand_g[0]], y=[hand_g[1]], z=[hand_g[2]], mode="markers",
-                           marker=dict(size=11, color="#5a3a1a"),
-                           visible=visible, showlegend=False, hoverinfo="skip")
-    ball_tr = go.Scatter3d(x=[rel[0]], y=[rel[1]], z=[rel[2]], mode="markers",
-                          marker=dict(size=6, color="white",
-                                      line=dict(color="#cc0000", width=1)),
-                          visible=visible, showlegend=False, hoverinfo="skip")
-    return [skel, head_tr, glove_tr, ball_tr]
+def _cyl(p0, p1, r0, r1, sides=6):
+    """두 점을 잇는 저폴리곤 각기둥(taper 가능)의 (정점, 면) 반환."""
+    p0 = np.asarray(p0, float); p1 = np.asarray(p1, float)
+    ax = p1 - p0
+    L = np.linalg.norm(ax)
+    ax = ax / L if L > 1e-9 else np.array([0.0, 0.0, 1.0])
+    ref = np.array([0.0, 0.0, 1.0]) if abs(ax[2]) < 0.9 else np.array([1.0, 0.0, 0.0])
+    u = np.cross(ax, ref); u /= np.linalg.norm(u)
+    v = np.cross(ax, u)
+    ang = np.linspace(0, 2 * np.pi, sides, endpoint=False)
+    ring0 = [p0 + r0 * (np.cos(a) * u + np.sin(a) * v) for a in ang]
+    ring1 = [p1 + r1 * (np.cos(a) * u + np.sin(a) * v) for a in ang]
+    verts = ring0 + ring1 + [p0, p1]                  # 마지막 2개 = 캡 중심
+    n = sides
+    faces = []
+    for s in range(n):
+        s2 = (s + 1) % n
+        faces.append((s, s2, n + s2))
+        faces.append((s, n + s2, n + s))
+        faces.append((2 * n, s2, s))                  # 바닥 캡
+        faces.append((2 * n + 1, n + s, n + s2))      # 윗 캡
+    return verts, faces
+
+
+def pitcher_mesh(theta, visible):
+    """릴리스 순간 정지 자세를 저폴리곤 금속 인체(듀랄 스타일)로 표현.
+    손끝(hand_t)이 정확히 릴리스 포인트이며 궤적 출발점."""
+    J = _joints(theta)
+    V, F = [], []
+
+    def add(verts, faces):
+        off = len(V)
+        V.extend(verts)
+        F.extend((a + off, b + off, c + off) for (a, b, c) in faces)
+
+    hc = J["head"]
+    add(*_cyl(J["pelvis"], J["neck"], 0.15, 0.135, 6))                  # 몸통
+    add(*_cyl(J["neck"], hc + np.array([0, 0, -0.09]), 0.06, 0.07, 5))  # 목
+    add(*_cyl(J["sh_t"], J["sh_g"], 0.075, 0.075, 5))                   # 어깨선
+    add(*_cyl(J["hip_t"], J["hip_g"], 0.095, 0.095, 5))                 # 골반
+    add(*_cyl(hc + np.array([0, 0, -0.10]), hc + np.array([0, 0, 0.10]),
+              0.10, 0.085, 6))                                          # 머리
+    add(*_cyl(J["sh_t"], J["elbow_t"], 0.055, 0.05, 5))                 # 투구 상완
+    add(*_cyl(J["elbow_t"], J["hand_t"], 0.05, 0.038, 5))               # 투구 전완
+    add(*_cyl(J["sh_g"], J["elbow_g"], 0.055, 0.05, 5))                 # 글러브 상완
+    add(*_cyl(J["elbow_g"], J["hand_g"], 0.05, 0.04, 5))               # 글러브 전완
+    add(*_cyl(J["hip_t"], J["knee_f"], 0.085, 0.07, 5))                # 앞 대퇴
+    add(*_cyl(J["knee_f"], J["foot_f"], 0.065, 0.045, 5))              # 앞 정강이
+    add(*_cyl(J["hip_g"], J["knee_b"], 0.085, 0.07, 5))                # 뒤 대퇴
+    add(*_cyl(J["knee_b"], J["foot_b"], 0.065, 0.045, 5))              # 뒤 정강이
+
+    mesh = go.Mesh3d(
+        x=[p[0] for p in V], y=[p[1] for p in V], z=[p[2] for p in V],
+        i=[f[0] for f in F], j=[f[1] for f in F], k=[f[2] for f in F],
+        color="#c8a13a", flatshading=True,
+        lighting=dict(ambient=0.42, diffuse=0.65, specular=1.0,
+                      roughness=0.22, fresnel=0.5),
+        lightposition=dict(x=120, y=-200, z=320),
+        visible=visible, showlegend=False, hoverinfo="skip", name="pitcher")
+    ball = go.Scatter3d(
+        x=[J["hand_t"][0]], y=[J["hand_t"][1]], z=[J["hand_t"][2]],
+        mode="markers", marker=dict(size=6, color="white",
+                                    line=dict(color="#cc0000", width=1)),
+        visible=visible, showlegend=False, hoverinfo="skip")
+    return [mesh, ball]
 
 
 # --- figure 빌드: 야구장(고정) + 자세별 (투수 + 궤적) 블록 ---
@@ -256,7 +301,7 @@ for pname, theta in POSTURES.items():
     res_p = run_all(release_pos=tuple(rel))     # 손끝에서 출발하는 궤적 재계산
     vis = (pname == DEFAULT_POSTURE)
     start = len(fig2.data)
-    for tr in pitcher_visual(theta, rel, vis):
+    for tr in pitcher_mesh(theta, vis):
         fig2.add_trace(tr)
     for name, r in res_p.items():
         fig2.add_trace(go.Scatter3d(
@@ -289,10 +334,13 @@ def _scene_args(v):
 
 
 _DEFAULT = VIEWS["포수 시점"]
+# 축 범위를 명시 고정 -> 자세/투수 추가와 무관하게 v4의 공간 비율을 유지
+_XR, _YR, _ZR = [-2.9, 2.9], [-4.7, 20.2], [0.0, 2.45]
 fig2.update_layout(
     title="야구 구질 3D 궤적 (버튼으로 시점 전환, 우투수 기준)",
-    scene=dict(xaxis_title="x 좌우 [m]", yaxis_title="y 투수→포수 [m]",
-               zaxis_title="z 상하 [m]",
+    scene=dict(xaxis=dict(title="x 좌우 [m]", range=_XR),
+               yaxis=dict(title="y 투수→포수 [m]", range=_YR),
+               zaxis=dict(title="z 상하 [m]", range=_ZR),
                aspectmode=_DEFAULT["aspectmode"],
                aspectratio=_DEFAULT["aspectratio"],
                dragmode="turntable",                 # 드래그해도 화면이 눕지 않음(상하 고정)
