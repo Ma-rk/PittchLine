@@ -54,7 +54,7 @@ ax3.legend(fontsize=7)
 plt.tight_layout()
 OUTPUT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "app-output")
 os.makedirs(OUTPUT_DIR, exist_ok=True)
-_html_path = os.path.join(OUTPUT_DIR, "pittch-line-v010-2-pitch-toggle-refinements.html")
+_html_path = os.path.join(OUTPUT_DIR, "pittch-line-v011-arrival-mode-toggle.html")
 _png_path = os.path.join(OUTPUT_DIR, "pittch-line.png")
 plt.savefig(_png_path, dpi=130, facecolor="white")
 print(f"saved {_png_path}")
@@ -349,7 +349,6 @@ def batter_mesh(side, visible):
         facecolor=FC, flatshading=True,
         lighting=dict(ambient=0.55, diffuse=0.7, specular=0.25, roughness=0.6),
         visible=visible, showlegend=False, hoverinfo="skip", name="batter")
-    return mesh, [X, Y, Z]
     return mesh, [X, Y, Z]
 
 HANDS = [("좌투수", +1), ("우투수", -1)]
