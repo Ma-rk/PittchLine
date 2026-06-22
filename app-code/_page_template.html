@@ -21,6 +21,11 @@
   .pad button{border:1px solid #c9ccd1;background:#fff;border-radius:5px;cursor:pointer;font-size:12px;}
   .pad button:hover{background:#eef2ff;}
   .pad .sp{border:none;background:transparent;cursor:default;}
+  .ptg{display:inline-flex;flex-wrap:wrap;gap:6px;}
+  .ptog{display:inline-flex;align-items:center;gap:4px;font-size:11px;cursor:pointer;
+        padding:3px 7px;border:1px solid #c9ccd1;border-radius:6px;user-select:none;}
+  .ptog .dot{width:11px;height:11px;border-radius:50%;display:inline-block;}
+  .ptog.off{opacity:0.4;text-decoration:line-through;}
   #space{flex:1 1 auto;margin:10px;border:2px solid #c9ccd1;border-radius:10px;background:#fff;overflow:hidden;position:relative;}
   #plot{width:100%;height:100%;}
 </style></head><body>
@@ -29,6 +34,7 @@
     <div class="grp"><span class="lbl">시점</span><span class="seg" id="seg-view"></span></div>
     <div class="grp"><span class="lbl">투수</span><span class="seg" id="seg-hand"></span></div>
     <div class="grp"><span class="lbl">자세</span><span class="seg" id="seg-pos"></span></div>
+    <div class="grp"><span class="lbl">구질</span><span class="ptg" id="pitch-toggles"></span></div>
     <div class="grp"><span class="lbl">타자</span>
       <label class="chk"><input type="checkbox" id="bat-left">좌타</label>
       <label class="chk"><input type="checkbox" id="bat-right">우타</label></div>
@@ -58,7 +64,7 @@ const MPH = 0.44704, RPMC = 2*Math.PI/60;
 const BASE_H = 1.75, STEP_H = 0.05, STEP_POS = 0.10;
 const state = {hand:META.defHand, posture:META.defPosture, view:META.defView,
                leftBat:false, rightBat:false, height:1.0, offY:0.0, offHome:0.0,
-               tx:0.0, tz:0.95, rpm:1.0};
+               tx:0.0, tz:0.95, rpm:1.0, pitchOn:META.pitches.map(()=>true)};
 
 const sub=(a,b)=>[a[0]-b[0],a[1]-b[1],a[2]-b[2]];
 const cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
@@ -118,9 +124,16 @@ function tube(pts,radius,sides){
   return {x:X,y:Y,z:Z,i:I,j:J,k:K};
 }
 function ball(c,r){
-  let v=[[r,0,0],[-r,0,0],[0,r,0],[0,-r,0],[0,0,r],[0,0,-r]].map(p=>[c[0]+p[0],c[1]+p[1],c[2]+p[2]]);
-  let f=[[0,2,4],[2,1,4],[1,3,4],[3,0,4],[2,0,5],[1,2,5],[3,1,5],[0,3,5]];
-  return {x:v.map(p=>p[0]),y:v.map(p=>p[1]),z:v.map(p=>p[2]),i:f.map(q=>q[0]),j:f.map(q=>q[1]),k:f.map(q=>q[2])};
+  const la=7, lo=10;                       // 위도·경도 분할 → 매끈한 구
+  let X=[],Y=[],Z=[],I=[],J=[],K=[];
+  for(let i=0;i<=la;i++){let th=Math.PI*i/la,st=Math.sin(th),ct=Math.cos(th);
+    for(let j=0;j<=lo;j++){let ph=2*Math.PI*j/lo;
+      X.push(c[0]+r*st*Math.cos(ph));Y.push(c[1]+r*st*Math.sin(ph));Z.push(c[2]+r*ct);}}
+  const W=lo+1;
+  for(let i=0;i<la;i++)for(let j=0;j<lo;j++){
+    let a=i*W+j,b=i*W+j+1,cc=(i+1)*W+j+1,d=(i+1)*W+j;
+    I.push(a,a);J.push(b,cc);K.push(cc,d);}
+  return {x:X,y:Y,z:Z,i:I,j:J,k:K};
 }
 function computeAll(){
   let rel=META.release[state.posture];
@@ -140,6 +153,7 @@ function currentVisible(){
   for(let key in META.blocks){let b=META.blocks[key];for(let i=b[0];i<b[0]+b[1];i++)vis[i]=false;}
   let sel=META.blocks[state.hand+'|'+state.posture];
   for(let i=sel[0];i<sel[0]+sel[1];i++)vis[i]=true;
+  META.trajIdx.forEach((ti,idx)=>{vis[ti]=state.pitchOn[idx];vis[META.endIdx[idx]]=state.pitchOn[idx];});
   vis[META.batLeft]=state.leftBat; vis[META.batRight]=state.rightBat;
   return vis;
 }
@@ -158,6 +172,17 @@ function seg(cid,items,cur,cb){let c=document.getElementById(cid);c.innerHTML=''
 seg('seg-view',Object.keys(META.views),state.view,setView);
 seg('seg-hand',META.hands,state.hand,v=>{state.hand=v;refreshVisible();computeAll();});
 seg('seg-pos',META.postures,state.posture,v=>{state.posture=v;refreshVisible();computeAll();});
+
+// 구질 on/off 토글 (색 점 + 이름) — 클릭 시 해당 궤적/끝점 표시 전환
+(function(){
+  const c=document.getElementById('pitch-toggles');
+  META.pitches.forEach((p,idx)=>{
+    const el=document.createElement('span'); el.className='ptog';
+    el.innerHTML='<span class="dot" style="background:'+p.color+'"></span>'+p.name;
+    el.onclick=()=>{state.pitchOn[idx]=!state.pitchOn[idx]; el.classList.toggle('off',!state.pitchOn[idx]); refreshVisible();};
+    c.appendChild(el);
+  });
+})();
 document.getElementById('bat-left').onchange=e=>{state.leftBat=e.target.checked;refreshVisible();};
 document.getElementById('bat-right').onchange=e=>{state.rightBat=e.target.checked;refreshVisible();};
 

@@ -54,7 +54,7 @@ ax3.legend(fontsize=7)
 plt.tight_layout()
 OUTPUT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "app-output")
 os.makedirs(OUTPUT_DIR, exist_ok=True)
-_html_path = os.path.join(OUTPUT_DIR, "pittch-line-v010-realtime-aim-rpm.html")
+_html_path = os.path.join(OUTPUT_DIR, "pittch-line-v010-2-pitch-toggle-refinements.html")
 _png_path = os.path.join(OUTPUT_DIR, "pittch-line.png")
 plt.savefig(_png_path, dpi=130, facecolor="white")
 print(f"saved {_png_path}")
@@ -84,13 +84,13 @@ _AR = dict(x=(_XR[1] - _XR[0]), y=(_YR[1] - _YR[0]), z=(_ZR[1] - _ZR[0]))
 # 각 시점: 카메라만 다르고, 박스 비율은 aspectmode='manual'+고정 aspectratio로 못박는다.
 #  -> 데이터 분포(자세/손잡이)와 무관하게 화각·스케일이 전혀 변하지 않음. 비율은 실제값이라 왜곡 없음.
 VIEWS = {
-    "포수 시점":    dict(camera=dict(eye=dict(x=0.0, y=1.9, z=0.25), up=_UP_Z, center=_CENTER),
+    "포수 시점":    dict(camera=dict(eye=dict(x=0.0, y=3.1, z=0.42), up=_UP_Z, center=_CENTER),
                      aspectmode="manual", aspectratio=_AR),
-    "투수 뒤 시점": dict(camera=dict(eye=dict(x=0.0, y=-1.9, z=0.25), up=_UP_Z, center=_CENTER),
+    "투수 뒤 시점": dict(camera=dict(eye=dict(x=0.0, y=-3.1, z=0.42), up=_UP_Z, center=_CENTER),
                      aspectmode="manual", aspectratio=_AR),
-    "1루 측면":    dict(camera=dict(eye=dict(x=2.4, y=0.0, z=0.30), up=_UP_Z, center=_CENTER),
+    "1루 측면":    dict(camera=dict(eye=dict(x=3.9, y=0.0, z=0.50), up=_UP_Z, center=_CENTER),
                      aspectmode="manual", aspectratio=_AR),
-    "위에서":      dict(camera=dict(eye=dict(x=0.0, y=0.0, z=2.6), up=dict(x=0, y=1, z=0), center=_CENTER),
+    "위에서":      dict(camera=dict(eye=dict(x=0.0, y=0.0, z=4.2), up=dict(x=0, y=1, z=0), center=_CENTER),
                      aspectmode="manual", aspectratio=_AR),
 }
 
@@ -381,13 +381,8 @@ for name, p in PITCHES.items():
         visible=True, showlegend=False, hoverinfo="skip", name=name))
     end_idx.append(len(fig2.data))
     fig2.add_trace(go.Mesh3d(x=[], y=[], z=[], i=[], j=[], k=[], color=p["color"],
-        flatshading=True, visible=True, showlegend=False, hoverinfo="skip"))
-
-# 범례용 dummy (구질 색·이름)
-for name, p in PITCHES.items():
-    fig2.add_trace(go.Scatter3d(x=[None], y=[None], z=[None], mode="lines",
-        line=dict(color=p["color"], width=6), name=name,
-        showlegend=True, visible=True, hoverinfo="skip"))
+        flatshading=False, lighting=dict(ambient=0.55, diffuse=0.75, specular=0.3, roughness=0.4),
+        visible=True, showlegend=False, hoverinfo="skip"))
 
 # 타자
 bat_left = len(fig2.data); _m, _bl = batter_mesh(+1, False); fig2.add_trace(_m)
