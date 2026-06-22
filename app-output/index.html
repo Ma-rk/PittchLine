@@ -34,6 +34,7 @@
     <div class="grp"><span class="lbl">시점</span><span class="seg" id="seg-view"></span></div>
     <div class="grp"><span class="lbl">투수</span><span class="seg" id="seg-hand"></span></div>
     <div class="grp"><span class="lbl">자세</span><span class="seg" id="seg-pos"></span></div>
+    <div class="grp"><span class="lbl">도착</span><span class="seg" id="seg-mode"></span></div>
     <div class="grp"><span class="lbl">구질</span><span class="ptg" id="pitch-toggles"></span></div>
     <div class="grp"><span class="lbl">타자</span>
       <label class="chk"><input type="checkbox" id="bat-left">좌타</label>
@@ -63,7 +64,9 @@ const FD = META.FD;
 const PHYS = {m:0.145, r:0.0365, A:Math.PI*0.0365*0.0365, rho:1.225, g:9.81, cd:0.33};
 const MPH = 0.44704, RPMC = 2*Math.PI/60;
 const BASE_H = 1.75, STEP_H = 0.05, STEP_POS = 0.10;
+const MODE_SPREAD = "구질대로", MODE_CONVERGE = "한 점 도착";
 const state = {hand:META.defHand, posture:META.defPosture, view:META.defView,
+               mode:MODE_SPREAD,
                leftBat:false, rightBat:false, height:1.0, offY:0.0, offHome:0.0,
                tx:0.0, tz:0.95, rpm:1.0, pitchOn:META.pitches.map(()=>true)};
 
@@ -85,9 +88,10 @@ function accel(v,om){
   if(cm>1e-9){let S=PHYS.r*wpm/(vm||1e-9);let cl=0.62*Math.pow(S,0.7);let k=0.5*PHYS.rho*cl*PHYS.A*vm*vm;fm=[k*cr[0]/cm,k*cr[1]/cm,k*cr[2]/cm];}
   return [(fd[0]+fm[0])/PHYS.m,(fd[1]+fm[1])/PHYS.m,(fd[2]+fm[2])/PHYS.m-PHYS.g];
 }
-function integrate(rel,target,speedMph,spinRpm,axis){
-  let sp=speedMph*MPH, d=nrm(sub(target,rel));
-  let v=[sp*d[0],sp*d[1],sp*d[2]];
+function flyDir(rel,dir,speedMph,spinRpm,axis){
+  // 임의의 단위 방향 dir로 발사해 RK4 적분. {pts, arr} 반환(arr=y=FD 평면 도착점).
+  let sp=speedMph*MPH;
+  let v=[sp*dir[0],sp*dir[1],sp*dir[2]];
   let am=Math.hypot(axis[0],axis[1],axis[2])||1e-9;
   let om=[axis[0]/am*spinRpm*RPMC,axis[1]/am*spinRpm*RPMC,axis[2]/am*spinRpm*RPMC];
   let pos=[rel[0],rel[1],rel[2]], pts=[[pos[0],pos[1],pos[2]]], dt=0.002;
@@ -104,7 +108,31 @@ function integrate(rel,target,speedMph,spinRpm,axis){
        v[2]+dt/6*(k1[2]+2*k2[2]+2*k3[2]+k4[2])];
     pts.push([pos[0],pos[1],pos[2]]);
   }
-  return pts;
+  let n=pts.length, arr=pts[n-1];                       // 마지막 두 점을 y=FD에서 보간
+  if(n>=2){let p1=pts[n-2],p2=pts[n-1],dy=p2[1]-p1[1];
+    if(Math.abs(dy)>1e-9){let f=(FD-p1[1])/dy;arr=[p1[0]+f*(p2[0]-p1[0]),FD,p1[2]+f*(p2[2]-p1[2])];}}
+  return {pts:pts, arr:arr};
+}
+// 구질대로 모드: 영점(target)을 향해 직선 조준해 한 번 발사
+function integrate(rel,target,speedMph,spinRpm,axis){
+  return flyDir(rel,nrm(sub(target,rel)),speedMph,spinRpm,axis).pts;
+}
+// 한 점 도착 모드: 비행 중 휨을 보정해 도착(x,z)이 target에 맞도록 발사 방향을 역산(슈팅법)
+function solveDir(rel,target,speedMph,spinRpm,axis){
+  let d=nrm(sub(target,rel)), h=0.01;
+  for(let it=0;it<8;it++){
+    let arr=flyDir(rel,d,speedMph,spinRpm,axis).arr;
+    let ex=arr[0]-target[0], ez=arr[2]-target[2];
+    if(Math.hypot(ex,ez)<0.003) break;                  // 도착 오차 3mm 이내면 수렴
+    let ax=flyDir(rel,nrm([d[0]+h,d[1],d[2]]),speedMph,spinRpm,axis).arr;
+    let az=flyDir(rel,nrm([d[0],d[1],d[2]+h]),speedMph,spinRpm,axis).arr;
+    let j11=(ax[0]-arr[0])/h, j21=(ax[2]-arr[2])/h;     // ∂(x,z)/∂dx
+    let j12=(az[0]-arr[0])/h, j22=(az[2]-arr[2])/h;     // ∂(x,z)/∂dz
+    let det=j11*j22-j12*j21;
+    if(Math.abs(det)<1e-9) break;
+    d=nrm([d[0]+(-j22*ex+j12*ez)/det, d[1], d[2]+(j21*ex-j11*ez)/det]);  // 뉴턴 보정
+  }
+  return d;
 }
 function tube(pts,radius,sides){
   let n=pts.length,X=[],Y=[],Z=[],I=[],J=[],K=[],prevN=null;
@@ -141,7 +169,10 @@ function computeAll(){
   let sgn=(state.hand===META.hands[1])?-1:1;
   let target=[sgn*state.tx, FD, state.tz];
   META.pitches.forEach((p,idx)=>{
-    let pts=integrate(rel,target,p.speed,p.spin*state.rpm,p.axis);
+    let spin=p.spin*state.rpm;
+    let pts=(state.mode===MODE_CONVERGE)
+      ? flyDir(rel,solveDir(rel,target,p.speed,spin,p.axis),p.speed,spin,p.axis).pts
+      : integrate(rel,target,p.speed,spin,p.axis);
     if(sgn<0) pts=pts.map(q=>[-q[0],q[1],q[2]]);
     let tb=tube(pts,0.045,6);
     Plotly.restyle(GD,{x:[tb.x],y:[tb.y],z:[tb.z],i:[tb.i],j:[tb.j],k:[tb.k]},[META.trajIdx[idx]]);
@@ -173,6 +204,7 @@ function seg(cid,items,cur,cb){let c=document.getElementById(cid);c.innerHTML=''
 seg('seg-view',Object.keys(META.views),state.view,setView);
 seg('seg-hand',META.hands,state.hand,v=>{state.hand=v;refreshVisible();computeAll();});
 seg('seg-pos',META.postures,state.posture,v=>{state.posture=v;refreshVisible();computeAll();});
+seg('seg-mode',[MODE_SPREAD,MODE_CONVERGE],state.mode,v=>{state.mode=v;computeAll();});
 
 // 구질 on/off 토글 (색 점 + 이름) — 클릭 시 해당 궤적/끝점 표시 전환
 (function(){
