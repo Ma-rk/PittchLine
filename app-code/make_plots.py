@@ -1,63 +1,12 @@
-"""구질 궤적 시각화: matplotlib 정적 3패널 PNG + plotly 인터랙티브 HTML"""
+"""구질 궤적 시각화: plotly 인터랙티브 HTML"""
 import os
 import shutil
 import numpy as np
-import matplotlib
-matplotlib.use("Agg")
-import matplotlib.pyplot as plt
-from mpl_toolkits.mplot3d import Axes3D  # noqa
-from pittch_line import run_all, run_all_aimed, FLIGHT_DISTANCE, PITCHES
+from pittch_line import FLIGHT_DISTANCE, PITCHES
 
-res = run_all()
-
-# ============================ matplotlib 3패널 ============================
-fig = plt.figure(figsize=(18, 6))
-fig.patch.set_facecolor("white")
-
-# --- (1) 3D 궤적 ---
-ax = fig.add_subplot(1, 3, 1, projection="3d")
-for name, r in res.items():
-    ax.plot(r["x"], r["y"], r["z"], color=r["color"], lw=2.2, label=name)
-ax.scatter([0], [0], [r["z"][0]], color="black", s=30)
-ax.text(0, 0, res["4-Seam Fastball"]["z"][0] + 0.1, "release", fontsize=8)
-ax.set_xlabel("x  Horizontal [m]")
-ax.set_ylabel("y  Pitcher to Catcher [m]")
-ax.set_zlabel("z  Vertical [m]")
-ax.set_title("3D Trajectory")
-ax.view_init(elev=12, azim=-72)
-ax.legend(fontsize=7, loc="upper left")
-
-# --- (2) 측면도: 낙폭 (y-z 평면) ---
-ax2 = fig.add_subplot(1, 3, 2)
-for name, r in res.items():
-    ax2.plot(r["y"], r["z"], color=r["color"], lw=2.2, label=name)
-ax2.set_xlabel("y  Pitcher to Catcher [m]")
-ax2.set_ylabel("z  Height [m]")
-ax2.set_title("Side View - Vertical Drop")
-ax2.grid(alpha=0.3)
-
-# --- (3) 포수 시점: 좌우 break (x-z 평면) ---
-ax3 = fig.add_subplot(1, 3, 3)
-for name, r in res.items():
-    ax3.plot(r["x"] * 100, r["z"] * 100, color=r["color"], lw=2.2, label=name)
-    ax3.scatter(r["x"][-1] * 100, r["z"][-1] * 100, color=r["color"], s=45, zorder=5)
-# 스트라이크존 (대략 폭 43cm, 높이 46~106cm)
-from matplotlib.patches import Rectangle
-ax3.add_patch(Rectangle((-21.5, 46), 43, 60, fill=False, ls="--", ec="gray"))
-ax3.set_xlabel("x  Horizontal [cm]")
-ax3.set_ylabel("z  Height [cm]")
-ax3.set_title("Catcher View - Horizontal Break (dot=arrival)")
-ax3.set_aspect("equal", adjustable="datalim")
-ax3.grid(alpha=0.3)
-ax3.legend(fontsize=7)
-
-plt.tight_layout()
 OUTPUT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "app-output")
 os.makedirs(OUTPUT_DIR, exist_ok=True)
 _html_path = os.path.join(OUTPUT_DIR, "pittch-line-v011-arrival-mode-toggle.html")
-_png_path = os.path.join(OUTPUT_DIR, "pittch-line.png")
-plt.savefig(_png_path, dpi=130, facecolor="white")
-print(f"saved {_png_path}")
 
 # ============================ plotly 인터랙티브 ============================
 import plotly.graph_objects as go
