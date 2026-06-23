@@ -27,7 +27,7 @@ RHO_AIR = 1.225         # 공기 밀도 [kg/m^3]
 G = 9.81                # 중력 가속도 [m/s^2]
 CD = 0.33               # 항력 계수 (구속 영역에서 대략 일정)
 
-MPH_TO_MS = 0.44704
+KMH_TO_MS = 1 / 3.6     # km/h -> m/s (구속 저장은 km/h, 물리 계산은 m/s)
 RPM_TO_RADS = 2 * np.pi / 60
 
 # release point 에서 홈플레이트 앞 타격지점까지의 비행 거리 [m]
@@ -64,15 +64,15 @@ def _accel(v, omega):
     return np.array([0.0, 0.0, -G]) + (f_drag + f_magnus) / M_BALL
 
 
-def simulate(speed_mph, spin_rpm, spin_axis, launch_deg=-1.0, release_pos=None, v0_vec=None):
+def simulate(speed_ms, spin_rpm, spin_axis, launch_deg=-1.0, release_pos=None, v0_vec=None):
     """단일 구질 궤적을 적분한다.
-    spin_axis: 회전축 방향 벡터(크기 무관, 내부에서 정규화). spin_rpm 이 실제 회전수.
+    speed_ms: 구속[m/s] (SI). spin_axis: 회전축 방향 벡터(크기 무관, 내부에서 정규화).
     launch_deg: 릴리스 시 수평 대비 발사각(아래로 약간 던지면 음수). v0_vec 지정 시 무시.
     release_pos: 릴리스 포인트(공을 놓는 손끝 좌표) [x, y, z]. None이면 기본 높이.
     v0_vec: 초기 속도 벡터[m/s]를 직접 지정(조준용). None이면 launch_deg로 +y 방향 발사.
     반환: (T, X, Y, Z) 시계열
     """
-    speed = speed_mph * MPH_TO_MS
+    speed = speed_ms
     axis = np.asarray(spin_axis, dtype=float)
     axis /= np.linalg.norm(axis)
     omega = axis * (spin_rpm * RPM_TO_RADS)
@@ -103,34 +103,30 @@ def simulate(speed_mph, spin_rpm, spin_axis, launch_deg=-1.0, release_pos=None, 
 
 # ---------------------------------------------------------------------------
 # 구질 정의 (우투수 기준, 대표적 평균값. 실제 선수별로 편차가 큼)
-#   speed: 구속[mph], spin: 총 회전수[rpm], axis: 회전축 방향 (x, y, z)
-# ---------------------------------------------------------------------------
-PITCHES = {
-    "4-Seam Fastball": dict(speed=95, spin=2300, axis=( 0.0,  0.0,  1.0), color="#e6194b"),
-    #  순수 backspin(+x축 회전). axis 의 z성분은 무시되도록... -> 아래에서 회전축을 직접 지정
-}
-
+#   speed: 구속[km/h] (사람용 단위; 물리 경계에서 m/s로 변환), spin: 총 회전수[rpm], axis: 회전축 (x, y, z)
+#
 # 회전축을 직관적으로 지정하기 위해, '회전축 벡터'를 좌표축 기준으로 명시한다.
 #   backspin 회전축 = +x  (마그누스 +z, 위로)
 #   topspin  회전축 = -x  (마그누스 -z, 아래로)
 #   side(+z) 회전축      (마그누스 -x)
 #   gyro 회전축 = +y     (마그누스 0)
+# ---------------------------------------------------------------------------
 PITCHES = {
-    # name              speed  spin   회전축(x,y,z)           color
-    "4-Seam Fastball": dict(speed=95, spin=2300, axis=( 0.95, 0.0,  0.30), color="#e6194b"),
-    "2-Seam / Sinker": dict(speed=93, spin=2100, axis=( 0.55, 0.0,  0.83), color="#f58231"),
-    "Cutter":          dict(speed=89, spin=2400, axis=( 0.80, 0.10,-0.45), color="#3cb44b"),
-    "Slider":          dict(speed=85, spin=2400, axis=(-0.25, 0.70,-0.60), color="#4363d8"),
-    "Curveball":       dict(speed=79, spin=2600, axis=(-0.90, 0.0, -0.35), color="#911eb4"),
-    "Changeup":        dict(speed=84, spin=1700, axis=( 0.55, 0.10, 0.80), color="#42d4f4"),
-    "Splitter":        dict(speed=85, spin=1100, axis=( 0.30, 0.0,  0.30), color="#a9a9a9"),
+    # name              speed[km/h]    spin   회전축(x,y,z)           color
+    "4-Seam Fastball": dict(speed=153, spin=2300, axis=( 0.95, 0.0,  0.30), color="#e6194b"),
+    "2-Seam / Sinker": dict(speed=150, spin=2100, axis=( 0.55, 0.0,  0.83), color="#f58231"),
+    "Cutter":          dict(speed=143, spin=2400, axis=( 0.80, 0.10,-0.45), color="#3cb44b"),
+    "Slider":          dict(speed=137, spin=2400, axis=(-0.25, 0.70,-0.60), color="#4363d8"),
+    "Curveball":       dict(speed=127, spin=2600, axis=(-0.90, 0.0, -0.35), color="#911eb4"),
+    "Changeup":        dict(speed=135, spin=1700, axis=( 0.55, 0.10, 0.80), color="#42d4f4"),
+    "Splitter":        dict(speed=137, spin=1100, axis=( 0.30, 0.0,  0.30), color="#a9a9a9"),
 }
 
 
 def run_all(release_pos=None):
     results = {}
     for name, p in PITCHES.items():
-        t, x, y, z = simulate(p["speed"], p["spin"], p["axis"], release_pos=release_pos)
+        t, x, y, z = simulate(p["speed"] * KMH_TO_MS, p["spin"], p["axis"], release_pos=release_pos)
         results[name] = dict(t=t, x=x, y=y, z=z, **p)
     return results
 
@@ -148,8 +144,8 @@ def run_all_aimed(release_pos, target=STRIKE_TARGET):
     d /= np.linalg.norm(d)
     results = {}
     for name, p in PITCHES.items():
-        sp = p["speed"] * MPH_TO_MS
-        t, x, y, z = simulate(p["speed"], p["spin"], p["axis"],
+        sp = p["speed"] * KMH_TO_MS
+        t, x, y, z = simulate(sp, p["spin"], p["axis"],
                               release_pos=release_pos, v0_vec=sp * d)
         results[name] = dict(t=t, x=x, y=y, z=z, **p)
     return results

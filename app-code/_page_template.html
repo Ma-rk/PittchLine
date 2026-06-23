@@ -61,7 +61,7 @@ const META = __META__;
 const GD = document.getElementById('plot');
 const FD = META.FD;
 const PHYS = {m:0.145, r:0.0365, A:Math.PI*0.0365*0.0365, rho:1.225, g:9.81, cd:0.33};
-const MPH = 0.44704, RPMC = 2*Math.PI/60;
+const RPMC = 2*Math.PI/60, KMH_TO_MS = 1/3.6;   // 구속 저장은 km/h, 물리 계산은 m/s
 const BASE_H = 1.75, STEP_H = 0.05, STEP_POS = 0.10;
 const MODE_SPREAD = "구질대로", MODE_CONVERGE = "한 점 도착";
 const TUBE_R = 0.012, BALL_R = 0.05;       // 궤적 튜브·끝점 공 반지름(시각용)
@@ -89,9 +89,9 @@ function accel(v,om){
   if(cm>1e-9){let S=PHYS.r*wpm/(vm||1e-9);let cl=0.62*Math.pow(S,0.7);let k=0.5*PHYS.rho*cl*PHYS.A*vm*vm;fm=[k*cr[0]/cm,k*cr[1]/cm,k*cr[2]/cm];}
   return [(fd[0]+fm[0])/PHYS.m,(fd[1]+fm[1])/PHYS.m,(fd[2]+fm[2])/PHYS.m-PHYS.g];
 }
-function flyDir(rel,dir,speedMph,spinRpm,axis){
+function flyDir(rel,dir,speedMs,spinRpm,axis){
   // 임의의 단위 방향 dir로 발사해 RK4 적분. {pts, arr} 반환(arr=y=FD 평면 도착점).
-  let sp=speedMph*MPH;
+  let sp=speedMs;
   let v=[sp*dir[0],sp*dir[1],sp*dir[2]];
   let am=Math.hypot(axis[0],axis[1],axis[2])||1e-9;
   let om=[axis[0]/am*spinRpm*RPMC,axis[1]/am*spinRpm*RPMC,axis[2]/am*spinRpm*RPMC];
@@ -124,14 +124,14 @@ function isStrike(arr){
   return Math.hypot(dx,dz)<=PHYS.r;
 }
 // 한 점 도착 모드: 비행 중 휨을 보정해 도착(x,z)이 target에 맞도록 발사 방향을 역산(슈팅법)
-function solveDir(rel,target,speedMph,spinRpm,axis){
+function solveDir(rel,target,speedMs,spinRpm,axis){
   let d=nrm(sub(target,rel)), h=0.01;
   for(let it=0;it<8;it++){
-    let arr=flyDir(rel,d,speedMph,spinRpm,axis).arr;
+    let arr=flyDir(rel,d,speedMs,spinRpm,axis).arr;
     let ex=arr[0]-target[0], ez=arr[2]-target[2];
     if(Math.hypot(ex,ez)<0.003) break;                  // 도착 오차 3mm 이내면 수렴
-    let ax=flyDir(rel,nrm([d[0]+h,d[1],d[2]]),speedMph,spinRpm,axis).arr;
-    let az=flyDir(rel,nrm([d[0],d[1],d[2]+h]),speedMph,spinRpm,axis).arr;
+    let ax=flyDir(rel,nrm([d[0]+h,d[1],d[2]]),speedMs,spinRpm,axis).arr;
+    let az=flyDir(rel,nrm([d[0],d[1],d[2]+h]),speedMs,spinRpm,axis).arr;
     let j11=(ax[0]-arr[0])/h, j21=(ax[2]-arr[2])/h;     // ∂(x,z)/∂dx
     let j12=(az[0]-arr[0])/h, j22=(az[2]-arr[2])/h;     // ∂(x,z)/∂dz
     let det=j11*j22-j12*j21;
@@ -175,11 +175,12 @@ function computeAll(){
   let sgn=(state.hand===META.hands[1])?-1:1;
   let target=[sgn*state.tx, FD, state.tz];
   META.pitches.forEach((p,idx)=>{
+    let speedMs=p.speed*KMH_TO_MS;             // p.speed=km/h
     let spin=p.spin*state.rpm;
     let dir=(state.mode===MODE_CONVERGE)
-      ? solveDir(rel,target,p.speed,spin,p.axis)
+      ? solveDir(rel,target,speedMs,spin,p.axis)
       : nrm(sub(target,rel));
-    let fl=flyDir(rel,dir,p.speed,spin,p.axis);
+    let fl=flyDir(rel,dir,speedMs,spin,p.axis);
     let pts=fl.pts;
     state.strikeOn[idx]=isStrike(fl.arr);          // 판정은 미러 전 도착점(존은 좌우대칭)
     if(sgn<0) pts=pts.map(q=>[-q[0],q[1],q[2]]);
