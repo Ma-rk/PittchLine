@@ -21,11 +21,20 @@
   .pad button{border:1px solid #c9ccd1;background:#fff;border-radius:5px;cursor:pointer;font-size:12px;}
   .pad button:hover{background:#eef2ff;}
   .pad .sp{border:none;background:transparent;cursor:default;}
-  .ptg{display:inline-flex;flex-wrap:wrap;gap:6px;}
+  .ptg{display:inline-flex;flex-wrap:wrap;gap:6px;align-items:flex-start;}
+  .pcard{display:flex;flex-direction:column;gap:3px;border:1px solid #d7dade;border-radius:8px;padding:5px 6px;}
   .ptog{display:inline-flex;align-items:center;gap:4px;font-size:11px;cursor:pointer;
-        padding:3px 7px;border:1px solid #c9ccd1;border-radius:6px;user-select:none;}
+        padding:1px 2px;border-radius:5px;user-select:none;}
   .ptog .dot{width:11px;height:11px;border-radius:50%;display:inline-block;}
   .ptog.off{opacity:0.4;text-decoration:line-through;}
+  .pctl{display:flex;align-items:center;gap:3px;}
+  .pctl .spd{width:46px;padding:2px 4px;border:1px solid #c9ccd1;border-radius:5px;font-size:11px;text-align:right;}
+  .pctl .unit{font-size:10px;color:#999;}
+  .pctl .throw{padding:2px 8px;font-size:11px;border:1px solid #2f6df0;background:#2f6df0;color:#fff;border-radius:5px;cursor:pointer;}
+  .pctl .throw:hover{background:#1b54d6;}
+  .ptime{font-size:10px;color:#777;min-height:12px;}
+  .throwall{padding:6px 14px;font-size:12px;font-weight:600;border:1px solid #1b4fd0;background:#2f6df0;color:#fff;border-radius:8px;cursor:pointer;align-self:center;}
+  .throwall:hover{background:#1b54d6;}
   #space{flex:1 1 auto;margin:10px;border:2px solid #c9ccd1;border-radius:10px;background:#fff;overflow:hidden;position:relative;}
   #plot{width:100%;height:100%;}
 </style></head><body>
@@ -35,7 +44,8 @@
     <div class="grp"><span class="lbl">투수</span><span class="seg" id="seg-hand"></span></div>
     <div class="grp"><span class="lbl">자세</span><span class="seg" id="seg-pos"></span></div>
     <div class="grp"><span class="lbl">도착</span><span class="seg" id="seg-mode"></span></div>
-    <div class="grp"><span class="lbl">구질</span><span class="ptg" id="pitch-toggles"></span></div>
+    <div class="grp"><span class="lbl">구질</span><div class="ptg" id="pitch-toggles"></div>
+      <button id="throw-all" class="throwall">모두 던지기</button></div>
     <div class="grp"><span class="lbl">타자</span>
       <label class="chk"><input type="checkbox" id="bat-left">좌타</label>
       <label class="chk"><input type="checkbox" id="bat-right">우타</label></div>
@@ -65,11 +75,15 @@ const RPMC = 2*Math.PI/60, KMH_TO_MS = 1/3.6;   // 구속 저장은 km/h, 물리
 const BASE_H = 1.75, STEP_H = 0.05, STEP_POS = 0.10;
 const MODE_SPREAD = "구질대로", MODE_CONVERGE = "한 점 도착";
 const TUBE_R = 0.012, BALL_R = 0.05;       // 궤적 튜브·끝점 공 반지름(시각용)
+const SLOWMO = 0.25, DT_SIM = 0.002;       // 던지기 재생 배율 / 적분 간격(flyDir dt와 동일)
+let pitchTimeEls = [];                      // 구질별 비행시간 표시 엘리먼트
 const state = {hand:META.defHand, posture:META.defPosture, view:META.defView,
                mode:MODE_SPREAD,
                leftBat:false, rightBat:false, height:1.0, offY:0.0, offHome:0.0,
                tx:0.0, tz:0.95, rpm:1.0, pitchOn:META.pitches.map(()=>true),
-               strikeOn:META.pitches.map(()=>false)};
+               strikeOn:META.pitches.map(()=>false),
+               speedKmh:META.pitches.map(p=>p.speed),   // 구질별 입력 구속(기본=실제 구속)
+               flightTime:META.pitches.map(()=>0)};
 
 const sub=(a,b)=>[a[0]-b[0],a[1]-b[1],a[2]-b[2]];
 const cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
@@ -109,10 +123,10 @@ function flyDir(rel,dir,speedMs,spinRpm,axis){
        v[2]+dt/6*(k1[2]+2*k2[2]+2*k3[2]+k4[2])];
     pts.push([pos[0],pos[1],pos[2]]);
   }
-  let n=pts.length, arr=pts[n-1];                       // 마지막 두 점을 y=FD에서 보간
+  let n=pts.length, arr=pts[n-1], tF=(n-1)*dt;          // 마지막 두 점을 y=FD에서 보간
   if(n>=2){let p1=pts[n-2],p2=pts[n-1],dy=p2[1]-p1[1];
-    if(Math.abs(dy)>1e-9){let f=(FD-p1[1])/dy;arr=[p1[0]+f*(p2[0]-p1[0]),FD,p1[2]+f*(p2[2]-p1[2])];}}
-  return {pts:pts, arr:arr};
+    if(Math.abs(dy)>1e-9){let f=(FD-p1[1])/dy;arr=[p1[0]+f*(p2[0]-p1[0]),FD,p1[2]+f*(p2[2]-p1[2])];tF=(n-2+f)*dt;}}
+  return {pts:pts, arr:arr, t:tF};
 }
 // 구질대로 모드: 영점(target)을 향해 직선 조준해 한 번 발사
 // 스트라이크 판정: 도착점(arr, y=FD 평면 교점)에서 스트존 사각형까지 거리 ≤ 공 반지름
@@ -170,28 +184,37 @@ function ball(c,r){
     I.push(a,a);J.push(b,cc);K.push(cc,d);}
   return {x:X,y:Y,z:Z,i:I,j:J,k:K};
 }
-function computeAll(){
+// 현재 상태로 한 구질의 (미러된) 궤적·비행시간·스트라이크 계산
+function computePitch(idx){
   let rel=META.release[state.posture];
   let sgn=(state.hand===META.hands[1])?-1:1;
   let target=[sgn*state.tx, FD, state.tz];
+  let p=META.pitches[idx];
+  let speedMs=state.speedKmh[idx]*KMH_TO_MS;        // 저장 km/h → 물리 m/s
+  let spin=p.spin*state.rpm;
+  let dir=(state.mode===MODE_CONVERGE)
+    ? solveDir(rel,target,speedMs,spin,p.axis)
+    : nrm(sub(target,rel));
+  let fl=flyDir(rel,dir,speedMs,spin,p.axis);
+  let strike=isStrike(fl.arr);                       // 판정은 미러 전 도착점(존은 좌우대칭)
+  let pts=(sgn<0)?fl.pts.map(q=>[-q[0],q[1],q[2]]):fl.pts;
+  return {pts:pts, t:fl.t, strike:strike};
+}
+function computeAll(){
+  cancelAnim();                                      // 재생 중이면 중단하고 정적으로 복원
   META.pitches.forEach((p,idx)=>{
-    let speedMs=p.speed*KMH_TO_MS;             // p.speed=km/h
-    let spin=p.spin*state.rpm;
-    let dir=(state.mode===MODE_CONVERGE)
-      ? solveDir(rel,target,speedMs,spin,p.axis)
-      : nrm(sub(target,rel));
-    let fl=flyDir(rel,dir,speedMs,spin,p.axis);
-    let pts=fl.pts;
-    state.strikeOn[idx]=isStrike(fl.arr);          // 판정은 미러 전 도착점(존은 좌우대칭)
-    if(sgn<0) pts=pts.map(q=>[-q[0],q[1],q[2]]);
+    let cp=computePitch(idx);
+    state.strikeOn[idx]=cp.strike; state.flightTime[idx]=cp.t;
+    let pts=cp.pts;
     let tb=tube(pts,TUBE_R,6);
     Plotly.restyle(GD,{x:[tb.x],y:[tb.y],z:[tb.z],i:[tb.i],j:[tb.j],k:[tb.k]},[META.trajIdx[idx]]);
     let endPt=pts[pts.length-1];
     let bl=ball(endPt,BALL_R);
     Plotly.restyle(GD,{x:[bl.x],y:[bl.y],z:[bl.z],i:[bl.i],j:[bl.j],k:[bl.k]},[META.endIdx[idx]]);
     Plotly.restyle(GD,{x:[[endPt[0]]],y:[[endPt[1]]],z:[[endPt[2]]]},[META.strikeIdx[idx]]);
+    if(pitchTimeEls[idx]) pitchTimeEls[idx].textContent=cp.t.toFixed(2)+'s';
   });
-  refreshVisible();                                 // 스트라이크 표시 가시성 갱신
+  refreshVisible();                                  // 스트라이크 표시 가시성 갱신
 }
 function currentVisible(){
   let vis=new Array(META.N_TOTAL).fill(true);
@@ -220,14 +243,71 @@ seg('seg-hand',META.hands,state.hand,v=>{state.hand=v;refreshVisible();computeAl
 seg('seg-pos',META.postures,state.posture,v=>{state.posture=v;refreshVisible();computeAll();});
 seg('seg-mode',[MODE_SPREAD,MODE_CONVERGE],state.mode,v=>{state.mode=v;computeAll();});
 
-// 구질 on/off 토글 (색 점 + 이름) — 클릭 시 해당 궤적/끝점 표시 전환
+// ── 던지기 애니메이션 ──────────────────────────────────────────────
+// 정적 튜브를 숨기고, 릴리스→스트존 경로 위로 공+꼬리를 슬로모션으로 재생.
+// 여러 구질은 같은 시계로 동시 출발(각자 속도) → 빠른 공이 먼저 도착.
+let animState=null;
+function cancelAnim(){
+  if(animState){ if(animState.raf) cancelAnimationFrame(animState.raf); animState=null; }
+}
+function throwPitches(idxs){
+  cancelAnim();
+  computeAll();                                       // 모든 정적 궤적 최신화/복원
+  let lanes=idxs.map(idx=>{let cp=computePitch(idx);return {idx:idx, pts:cp.pts, t:cp.t};});
+  Plotly.restyle(GD,{visible:true}, idxs.flatMap(idx=>[META.trajIdx[idx],META.endIdx[idx]]));
+  Plotly.restyle(GD,{visible:false}, idxs.map(idx=>META.strikeIdx[idx]));   // 비행 중 스트마커 숨김
+  animState={idxs:idxs, raf:null, start:null};
+  function frame(ts){
+    if(animState.start===null) animState.start=ts;
+    let elapsed=(ts-animState.start)/1000*SLOWMO;     // 시뮬 시간[초]
+    let done=true;
+    let trX=[],trY=[],trZ=[],trI=[],trJ=[],trK=[],trIdx=[];
+    let baX=[],baY=[],baZ=[],baI=[],baJ=[],baK=[],baIdx=[];
+    lanes.forEach(ln=>{
+      let n=ln.pts.length;
+      if(elapsed<ln.t) done=false;
+      let tt=Math.min(elapsed, ln.t);
+      let fidx=tt/DT_SIM, k=Math.floor(fidx); if(k>n-1)k=n-1;
+      let part=ln.pts.slice(0,k+1), bp;
+      if(k>=n-1){ bp=ln.pts[n-1]; }
+      else { let fr=fidx-k,a=ln.pts[k],b=ln.pts[k+1];
+             bp=[a[0]+fr*(b[0]-a[0]),a[1]+fr*(b[1]-a[1]),a[2]+fr*(b[2]-a[2])]; part.push(bp); }
+      let tb=tube(part.length>=2?part:[part[0],part[0]],TUBE_R,6);
+      trX.push(tb.x);trY.push(tb.y);trZ.push(tb.z);trI.push(tb.i);trJ.push(tb.j);trK.push(tb.k);trIdx.push(META.trajIdx[ln.idx]);
+      let bl=ball(bp,BALL_R);
+      baX.push(bl.x);baY.push(bl.y);baZ.push(bl.z);baI.push(bl.i);baJ.push(bl.j);baK.push(bl.k);baIdx.push(META.endIdx[ln.idx]);
+    });
+    Plotly.restyle(GD,{x:trX,y:trY,z:trZ,i:trI,j:trJ,k:trK},trIdx);
+    Plotly.restyle(GD,{x:baX,y:baY,z:baZ,i:baI,j:baJ,k:baK},baIdx);
+    if(done){ animState=null; computeAll(); return; }  // 끝나면 정적 궤적·스트마커 복원
+    animState.raf=requestAnimationFrame(frame);
+  }
+  animState.raf=requestAnimationFrame(frame);
+}
+document.getElementById('throw-all').onclick=()=>{
+  let on=[]; META.pitches.forEach((p,idx)=>{ if(state.pitchOn[idx]) on.push(idx); });
+  if(on.length) throwPitches(on);
+};
+
+// 구질 미니 카드: 토글 칩 + 구속 입력(km/h) + 던지기 버튼 + 비행시간
 (function(){
   const c=document.getElementById('pitch-toggles');
   META.pitches.forEach((p,idx)=>{
-    const el=document.createElement('span'); el.className='ptog';
-    el.innerHTML='<span class="dot" style="background:'+p.color+'"></span>'+p.name;
-    el.onclick=()=>{state.pitchOn[idx]=!state.pitchOn[idx]; el.classList.toggle('off',!state.pitchOn[idx]); refreshVisible();};
-    c.appendChild(el);
+    const card=document.createElement('div'); card.className='pcard';
+    const chip=document.createElement('span'); chip.className='ptog';
+    chip.innerHTML='<span class="dot" style="background:'+p.color+'"></span>'+p.name;
+    chip.onclick=()=>{state.pitchOn[idx]=!state.pitchOn[idx]; chip.classList.toggle('off',!state.pitchOn[idx]); refreshVisible();};
+    const ctl=document.createElement('div'); ctl.className='pctl';
+    const inp=document.createElement('input'); inp.className='spd'; inp.type='number';
+    inp.value=state.speedKmh[idx]; inp.min=50; inp.max=200; inp.step=1;
+    inp.oninput=()=>{let v=parseFloat(inp.value); if(!isFinite(v))return; state.speedKmh[idx]=Math.max(50,Math.min(200,v)); computeAll();};
+    const unit=document.createElement('span'); unit.className='unit'; unit.textContent='km/h';
+    const thr=document.createElement('button'); thr.className='throw'; thr.textContent='던지기';
+    thr.onclick=()=>throwPitches([idx]);
+    ctl.appendChild(inp); ctl.appendChild(unit); ctl.appendChild(thr);
+    const tm=document.createElement('div'); tm.className='ptime'; pitchTimeEls[idx]=tm;
+    card.appendChild(chip); card.appendChild(ctl); card.appendChild(tm);
+    c.appendChild(card);
   });
 })();
 document.getElementById('bat-left').onchange=e=>{state.leftBat=e.target.checked;refreshVisible();};

@@ -6,7 +6,7 @@ from pittch_line import FLIGHT_DISTANCE, PITCHES
 
 OUTPUT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "app-output")
 os.makedirs(OUTPUT_DIR, exist_ok=True)
-_html_path = os.path.join(OUTPUT_DIR, "pittch-line-v012-strike-indicator.html")
+_html_path = os.path.join(OUTPUT_DIR, "pittch-line-v013-speed-input-throw.html")
 
 # ============================ plotly 인터랙티브 ============================
 import plotly.graph_objects as go
